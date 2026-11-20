@@ -5,7 +5,7 @@
 ## Recovery anchor
 
 - 目標：說清楚 iOS 現在能怎麼投、投到 Android TV 有哪些做法、各自在「需要 header 的站台、MPV、離線」三種情況下會不會壞，給出建議與分階段計畫、驗收、回滾。
-- 狀態：文件完成，送審。
+- 狀態：e83be970 第一次送審，Reviewer #9434 退回 F-1（多兩種不可投）、F-2（OK 只代表電視已收到）；已照改，送短 diff 複核。
 - 下一步：Reviewer 核准後，由 Manager 向使用者確認第六節三件事（電視上跑的 App、是否核准階段 1、接受電視切換設定檔），再開實作單。
 
 ## 一、結論先講
@@ -102,7 +102,7 @@ Android 發送端（`app/src/leanback/.../ui/dialog/CastDialog.java`）的做法
 | C2 Google Cast＋自訂接收器 | 同 C1，加上可改請求；但 Referer／Cookie／UA 仍帶不了（R6），H 仍不行 | 同 C1 | 大（C1＋自架網頁接收器） | 同 C1，另要付 5 美元註冊、自己架站託管接收頁（R4） | 同 C1 | 同 C1 | 多一個要長期維護的網站，換來的能力有限 |
 | D DLNA（自寫 SOAP 或用 SwiftUPnP） | 一般網址；H 只在 FongMi 的接收器靠非標準 `dc:description` 才行（R7、R8），其他接收器不行；P／O／M 不行 | 手機選裝置；**因為不能群播搜尋，要手動輸入電視 IP**（R9、R10） | 中（SOAP 呼叫、DIDL-Lite、狀態查詢） | 自寫無相依；SwiftUPnP 為開源套件 | 群播搜尋需 Apple 核發的權限，SideStore 免費帳號拿不到（R9） | 新增區網權限 | 每台電視的 DLNA 實作差異大；手動 IP 對一般使用者不友善 |
 | E 手機當轉送代理（搭配 C 或 D） | 理論上 H、P、O 都能投：手機在區網位址開伺服器，代抓並補 header | 同 C 或 D；**手機要醒著、同網段** | 大（區網位址的代理、HLS 改寫、存取控制） | 無 | 無影響 | 新增區網權限；在區網開對外的伺服器 | 手機不出聲時 App 會被暫停、代理就停（R15）；耗電；開在區網的伺服器要做存取控制 |
-| **F TVBox／FongMi 推送（`do=cast`）** | **H、P、M 都可以**：電視用同一份設定檔自己解析、自己帶 header、用自己的播放器（R7、2.3）；O 不行（片在手機）；S 不跟過去（電視端可自己找字幕） | 手機按「投到電視」→ 選掃到的電視（或輸入 IP）；電視端要開著 FongMi 類 App | 小（找裝置：對 `/24` 單播 HTTP 掃描；送一個表單 POST；觀看紀錄 JSON 已有 `WebHomeBridge.historyText` 可重用） | 無 | 無影響（單播 HTTP，R9） | 新增區網權限（`NSLocalNetworkUsageDescription`） | 只對 FongMi 類 App 有效；電視會切換成手機的設定檔；手機本機新增的站台、離線片投不了（第五節） |
+| **F TVBox／FongMi 推送（`do=cast`）** | **H、P、M 都可以**：電視用同一份設定檔自己解析、自己帶 header、用自己的播放器（R7、2.3）；O 不行（片在手機）；S 不跟過去（電視端可自己找字幕） | 手機按「投到電視」→ 選掃到的電視（或輸入 IP）；電視端要開著 FongMi 類 App | 小（找裝置：對 `/24` 單播 HTTP 掃描；送一個表單 POST；觀看紀錄 JSON 已有 `WebHomeBridge.historyText` 可重用） | 無 | 無影響（單播 HTTP，R9） | 新增區網權限（`NSLocalNetworkUsageDescription`） | 只對 FongMi 類 App 有效；電視會切換成手機的設定檔；手機本機新增的站台、離線片、匯入的設定檔、網頁直接送進來的片投不了（5.2）；手機只知道電視「收到」，不知道播成功沒有 |
 
 補充：`do=push`（只送網址）跟 D 一樣是交網址，H／P／O 都不行，只適合當 F 投不了時的退路，不列為獨立方案。
 
@@ -126,13 +126,20 @@ Android 發送端（`app/src/leanback/.../ui/dialog/CastDialog.java`）的做法
 1. Core：
    - `CastTarget`（IP＋埠＋名稱）。
    - 組 `do=cast` 表單：`config`＝目前設定檔的網址與名稱、`type: 0`；多倉時用目前選的那一倉的網址。`history`＝目前這集，重用 `WebHomeBridge.historyText` 的欄位，position、duration 是毫秒。`device`＝本機名稱。
-   - 判斷「可不可投」：手機本機新增的站台（`LocalSites`）、離線片不可投，按鈕停用並說明原因。
+   - 判斷「可不可投」，以下四種不可投，按鈕停用並說明原因：
+     - 手機本機新增的站台（`LocalSites`）：電視的設定檔裡沒有這個站。
+     - 離線片：片在手機上。
+     - 匯入的設定檔：`ConfigSource.imported(id:)` 沒有網址（`ios/Sources/WebHTVCore/ConfigSource.swift:15`），`do=cast` 的 `config` 只帶網址，電視會載入失敗（Reviewer F-1）。
+     - 網頁直接送進來的片：站 key 是 `webhome_inline`（`WebHomeBridge.swift:460`），電視上沒有這個站（Reviewer F-1）。
 2. Core：找電視。
    - 對手機所在 `/24` 網段單播 `GET http://IP:9978/device`，逾時短、並行有上限，照 `ScanTask` 的做法。
    - 另外可以手動輸入 IP:埠，並記住上次用的電視。
 3. App：
    - 播放控制列與詳情頁加「投到電視」，跳出裝置清單。
-   - 送出後回應本文是 `OK` 才算成功；成功時手機暫停播放，提示「已投到〈電視名稱〉」。
+   - 回應本文 `OK` 只代表「**電視已收到**」，不代表播得起來：FongMi 的 `do=cast` 分支收到就一律回 `Nano.ok()`，之後的 `CastEvent` 是非同步的，載入設定檔失敗只在電視上用 `Notify` 顯示（`Action.java` `doJob`／`onCast`、`HomeActivity.java:565-585`）。手機端因此這樣設計（Reviewer F-2）：
+     - 收到 `OK`：提示「已送到〈電視名稱〉，請看電視畫面」，手機暫停但不關播放頁，使用者可以直接按繼續在手機上看。
+     - 沒有回應、逾時、連線被拒、回應不是 `OK`：提示「沒有送到〈電視名稱〉」與原因（找不到電視、電視上的 App 沒開），手機繼續播放。
+     - 電視端載入或播放失敗手機無從得知；提示文字寫明「電視上若顯示錯誤，請回手機繼續看」。不輪詢電視狀態，因為 `do=cast` 沒有回報播放結果的介面。
 4. `Info.plist` 加 `NSLocalNetworkUsageDescription`，說明「搜尋同一網路上的電視」。
 
 不做：
@@ -160,11 +167,11 @@ Android 發送端（`app/src/leanback/.../ui/dialog/CastDialog.java`）的做法
 
 | # | 項目 | 怎麼驗 | 設備 |
 |---|---|---|---|
-| V1 | 表單內容正確 | Core 單元測試：`config`／`history`／`device` JSON 欄位與 Android `History`／`Config` 欄位名稱一致；position 為毫秒；本機站台、離線片判為不可投 | `swift test` |
+| V1 | 表單內容正確 | Core 單元測試：`config`／`history`／`device` JSON 欄位與 Android `History`／`Config` 欄位名稱一致；position 為毫秒；本機站台、離線片、匯入的設定檔、`webhome_inline` 的片都判為不可投 | `swift test` |
 | V2 | 找裝置 | Core 單元測試：用假的探測函式驗證網段展開、逾時、並行上限、只收回應是 `Device` JSON 的位址 | `swift test` |
 | V3 | 端對端投放 | Mac 上跑 Android 模擬器裝 FongMi 官方版，`adb forward tcp:9978 tcp:9978`。iOS 模擬器和 Mac 共用網路，手動輸入 `127.0.0.1:9978` 投一集需要 header 的站台與一集一般站台：模擬器上的 FongMi 開到同一集、從同一秒附近續播 | iOS 模擬器＋Android 模擬器（XCUITest probe 操作 iOS 端、截圖兩端） |
 | V4 | 掃描在真實網段 | 模擬器在 NAT 後面掃不到，**這一項沒有實機驗不了**，由使用者驗收 | 使用者的 iPhone（SideStore）＋Android TV |
-| V5 | 沒有電視、電視沒開、回應不是 OK | 單元測試＋模擬器：顯示失敗原因，手機繼續播放 | `swift test`、iOS 模擬器 |
+| V5 | 送出結果的提示 | 單元測試＋模擬器：回 `OK` 時提示「已送到…請看電視畫面」、手機暫停但留在播放頁；沒有電視、電視上的 App 沒開、逾時、回應不是 `OK` 時提示「沒有送到」與原因，手機繼續播放。另在 Android 模擬器上故意給一個載不到的設定檔：手機仍顯示「已送到」（只代表電視收到），錯誤只出現在電視上，與 5.2 第 3 點的設計一致 | `swift test`、iOS 模擬器＋Android 模擬器 |
 | V6 | 既有 AirPlay 不變 | 控制列 AirPlay 按鈕仍在、原生投放與 MPV 投聲音行為不變（W-272 的檢查） | iOS 模擬器（按鈕存在）；實機投放由使用者驗 |
 
 沒有 Android TV 實機時：V1～V3、V5、V6 的按鈕部分都能在 Mac 上驗完；V4 與實際電視畫面要使用者驗收，送審時會明列。

@@ -1,4 +1,5 @@
 import Foundation
+import Openhongguo
 import Python
 import WebHTVCore
 
@@ -76,7 +77,26 @@ final class PythonSpiderRuntime: SpiderRuntime, @unchecked Sendable {
     }
 
     func playerContent(flag: String, id: String, vipFlags: [String]) async throws -> String {
-        try await call("playerContent", [flag, id, vipFlags])
+        if let request = HongguoSDKPlayback.Request(token: id, flag: flag, siteKey: siteKey) {
+            do {
+                switch try await HongguoSDKPlayback.shared.resolve(request) {
+                case .direct(let json):
+                    return json
+                case .cenc(let token):
+                    return try await call("playerContent", [flag, token, vipFlags])
+                }
+            } catch {
+                // Fall back to Python spider (e.g. public web 360P preview or custom proxy)
+                if let fallback = try? await call("playerContent", [flag, id, vipFlags]),
+                   let data = fallback.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let url = obj["url"] as? String, !url.isEmpty {
+                    return fallback
+                }
+                throw error
+            }
+        }
+        return try await call("playerContent", [flag, id, vipFlags])
     }
 
     func liveContent(url: String) async throws -> String {
@@ -226,5 +246,122 @@ final class PythonSpiderRuntime: SpiderRuntime, @unchecked Sendable {
             return "這個來源需要 \(module) 模組，App 內建的 Python 沒有它"
         }
         return last.isEmpty ? traceback : last
+    }
+}
+
+
+/// Native Openhongguo SDK playback provider for iOS.
+/// Returns clear streams directly, or hands CENC-protected streams (url + keyHex)
+/// to Python's `localProxy` for AES-128-CTR decryption.
+private actor HongguoSDKPlayback {
+    static let shared = HongguoSDKPlayback()
+    private var client: OpenhongguoClient?
+    private var cooldownUntil = Date.distantPast
+
+    enum Resolution {
+        case direct(String)
+        case cenc(String)
+    }
+
+    struct Request: Sendable {
+        let episodeID: String
+        let height: Int
+
+        init?(token: String, flag: String, siteKey: String) {
+            let pieces = token.split(separator: ":", omittingEmptySubsequences: false)
+            if pieces.count == 3, pieces[0] == "hg-episode-v1",
+               let quality = Int(pieces[1]), [360, 480, 540, 720, 1080].contains(quality),
+               Self.isDigits(pieces[2]) {
+                episodeID = String(pieces[2])
+                height = quality
+                return
+            }
+            let allowedKeys: Set<String> = ["py_hongguo", "红果短剧", "紅果短劇"]
+            if allowedKeys.contains(siteKey) || siteKey.lowercased().contains("hongguo"),
+               pieces.count >= 2, Self.isDigits(pieces[0]), Self.isDigits(pieces[1]) {
+                episodeID = String(pieces[1])
+                let qStr = (pieces.count >= 4 ? String(pieces[3]) : flag)
+                    .uppercased().replacingOccurrences(of: "P", with: "")
+                height = Int(qStr) ?? 1080
+                return
+            }
+            return nil
+        }
+
+        private static func isDigits(_ s: Substring) -> Bool {
+            (1...30).contains(s.count) && s.utf8.allSatisfy { (48...57).contains($0) }
+        }
+    }
+
+    func resolve(_ request: Request) async throws -> Resolution {
+        guard Date() >= cooldownUntil else {
+            throw SpiderError.scriptFailed("紅果 SDK 暫時限流，請稍後再試")
+        }
+        let sdk: OpenhongguoClient
+        if let client {
+            sdk = client
+        } else {
+            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 0))
+            client = sdk
+        }
+        let result: PlaybackResult
+        do {
+            result = try await sdk.resolvePlayback(request.episodeID)
+        } catch let error as OpenhongguoError {
+            if error.code == .anonymousLimited || error.code == .rateLimited {
+                cooldownUntil = Date().addingTimeInterval(max(60, Double(error.retryAfterMs) / 1000))
+            }
+            throw SpiderError.scriptFailed("紅果 SDK 取源失敗（\(error.code.rawValue)）")
+        }
+        try Task.checkCancellation()
+        let model = result.playback
+        guard model.episodeId == request.episodeID else {
+            throw SpiderError.scriptFailed("紅果 SDK 回傳的分集不符")
+        }
+        guard model.expiresAt <= 0 || Double(model.expiresAt) > Date().timeIntervalSince1970 + 5 else {
+            throw SpiderError.scriptFailed("紅果 SDK 片源已過期")
+        }
+
+        let codecs: Set<String> = ["h264", "avc", "avc1", "hevc", "h265", "hvc1", "hev1", "bytevc1"]
+        let domains = ["fqnovelvod.com", "qznovelvod.com", "douyinvod.com"]
+        func allowed(_ value: String) -> Bool {
+            guard let url = URLComponents(string: value), url.scheme?.lowercased() == "https",
+                  url.user == nil, url.password == nil, url.port == nil || url.port == 443,
+                  let host = url.host?.lowercased() else { return false }
+            return domains.contains { host == $0 || host.hasSuffix("." + $0) }
+        }
+
+        let eligible = model.streams.filter {
+            !$0.dash && codecs.contains($0.codec.lowercased()) && [$0.url, $0.backupUrl].contains(where: allowed)
+        }
+        let exact = eligible.filter { min($0.width, $0.height) == request.height }
+        let pool = (exact.isEmpty ? eligible : exact).sorted {
+            if $0.protected != $1.protected { return !$0.protected }
+            let h0 = min($0.width, $0.height), h1 = min($1.width, $1.height)
+            if h0 != h1 { return h0 > h1 }
+            return $0.bitrate > $1.bitrate
+        }
+        guard let selected = pool.first,
+              let media = [selected.url, selected.backupUrl].first(where: allowed) else {
+            throw SpiderError.scriptFailed("本集暫無可直接播放的 \(request.height)P SDK 片源")
+        }
+
+        let actualHeight = min(selected.width, selected.height)
+        if !model.protected && !selected.protected {
+            let response: [String: Any] = [
+                "parse": 0, "jx": 0, "playUrl": "", "url": media,
+                "header": ["User-Agent": "okhttp/4.12.0"],
+                "sourceProvider": "openhongguo", "quality": "\(actualHeight > 0 ? actualHeight : request.height)P"
+            ]
+            let json = String(decoding: try JSONSerialization.data(withJSONObject: response), as: UTF8.self)
+            return .direct(json)
+        }
+
+        guard let keyHex = result.contentKey?.key, keyHex.count == 32 else {
+            throw SpiderError.scriptFailed("紅果 SDK 缺少 CENC 解密金鑰")
+        }
+        let codecNorm = selected.codec.lowercased().contains("hevc") || selected.codec.lowercased().contains("hvc") || selected.codec.lowercased().contains("265") ? "hevc" : "h264"
+        let b64Url = Data(media.utf8).base64EncodedString()
+        return .cenc("hg-cenc-v1:\(request.episodeID):\(codecNorm):\(keyHex):\(b64Url)")
     }
 }

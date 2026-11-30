@@ -69,7 +69,13 @@ final class PythonSpiderRuntime: SpiderRuntime, @unchecked Sendable {
     }
 
     func detailContent(ids: [String]) async throws -> String {
-        try await call("detailContent", [ids])
+        if HongguoSDKPlayback.isHongguoSite(siteKey),
+           let sid = ids.first?.trimmingCharacters(in: .whitespacesAndNewlines),
+           HongguoSDKPlayback.isDigits(sid),
+           let detailJSON = try? await HongguoSDKPlayback.shared.detail(seriesID: sid) {
+            return detailJSON
+        }
+        return try await call("detailContent", [ids])
     }
 
     func searchContent(key: String, quick: Bool, page: String) async throws -> String {
@@ -288,19 +294,66 @@ private actor HongguoSDKPlayback {
             return nil
         }
 
-        private static func isDigits(_ s: Substring) -> Bool {
+        static func isDigits(_ s: Substring) -> Bool {
             (1...30).contains(s.count) && s.utf8.allSatisfy { (48...57).contains($0) }
         }
     }
 
-    func resolve(_ request: Request) async throws -> Resolution {
-        let sdk: OpenhongguoClient
-        if let client {
-            sdk = client
-        } else {
-            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 3))
-            client = sdk
+    static func isHongguoSite(_ siteKey: String) -> Bool {
+        let allowedKeys: Set<String> = ["py_hongguo", "红果短剧", "紅果短劇"]
+        return allowedKeys.contains(siteKey) || siteKey.lowercased().contains("hongguo")
+    }
+
+    static func isDigits(_ s: String) -> Bool {
+        (1...30).contains(s.count) && s.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
+    private func sdkClient() throws -> OpenhongguoClient {
+        if let client { return client }
+        let sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 3))
+        client = sdk
+        return sdk
+    }
+
+    func detail(seriesID sid: String) async throws -> String? {
+        let sdk = try sdkClient()
+        let series = try await sdk.getSeries(sid)
+        var episodes: [Episode] = []
+        var cursor: String? = nil
+        for _ in 0..<20 {
+            try Task.checkCancellation()
+            let page = try await sdk.listEpisodes(sid, options: EpisodeOptions(cursor: cursor, pageSize: 200))
+            episodes.append(contentsOf: page.items)
+            if !page.hasMore || page.cursor.isEmpty { break }
+            cursor = page.cursor
         }
+        guard !episodes.isEmpty else { return nil }
+
+        let qualities = ["1080P", "720P", "540P", "480P", "360P"]
+        let playFrom = qualities.joined(separator: "$$$")
+        let playUrl = qualities.map { q in
+            episodes.enumerated().map { idx, ep in
+                let num = ep.number > 0 ? ep.number : (idx + 1)
+                return "第\(num)集$\(sid):\(ep.id):\(num):\(q)"
+            }.joined(separator: "#")
+        }.joined(separator: "$$$")
+
+        let cnt = series.episodeCount > 0 ? series.episodeCount : episodes.count
+        let item: [String: Any] = [
+            "vod_id": sid,
+            "vod_name": series.title.isEmpty ? "短劇 \(sid)" : series.title,
+            "vod_pic": series.coverUrl,
+            "vod_remarks": "全\(cnt)集",
+            "vod_content": series.description,
+            "vod_play_from": playFrom,
+            "vod_play_url": playUrl,
+        ]
+        let payload: [String: Any] = ["list": [item]]
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+    }
+
+    func resolve(_ request: Request) async throws -> Resolution {
+        let sdk = try sdkClient()
         let result: PlaybackResult
         do {
             result = try await sdk.resolvePlayback(request.episodeID)

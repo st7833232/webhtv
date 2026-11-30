@@ -294,22 +294,19 @@ private actor HongguoSDKPlayback {
     }
 
     func resolve(_ request: Request) async throws -> Resolution {
-        guard Date() >= cooldownUntil else {
-            throw SpiderError.scriptFailed("紅果 SDK 暫時限流，請稍後再試")
-        }
         let sdk: OpenhongguoClient
         if let client {
             sdk = client
         } else {
-            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 1))
+            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 3))
             client = sdk
         }
         let result: PlaybackResult
         do {
             result = try await sdk.resolvePlayback(request.episodeID)
         } catch let error as OpenhongguoError {
-            if error.code == .anonymousLimited || error.code == .rateLimited {
-                cooldownUntil = Date().addingTimeInterval(min(15, max(5, Double(error.retryAfterMs) / 1000)))
+            if error.code == .anonymousLimited || error.code == .deviceRejected {
+                _ = try? await sdk.resetDevice()
             }
             throw SpiderError.scriptFailed("紅果 SDK 取源失敗（\(error.code.rawValue)）")
         }

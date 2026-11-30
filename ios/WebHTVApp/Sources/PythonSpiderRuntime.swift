@@ -336,6 +336,9 @@ private actor HongguoSDKPlayback {
             if $0.protected != $1.protected { return !$0.protected }
             let h0 = min($0.width, $0.height), h1 = min($1.width, $1.height)
             if h0 != h1 { return h0 > h1 }
+            let avc0 = ["h264", "avc", "avc1"].contains($0.codec.lowercased())
+            let avc1 = ["h264", "avc", "avc1"].contains($1.codec.lowercased())
+            if avc0 != avc1 { return avc0 }
             return $0.bitrate > $1.bitrate
         }
         guard let selected = pool.first,
@@ -357,7 +360,9 @@ private actor HongguoSDKPlayback {
         guard let keyHex = result.contentKey?.key, keyHex.count == 32 else {
             throw SpiderError.scriptFailed("紅果 SDK 缺少 CENC 解密金鑰")
         }
-        let codecNorm = selected.codec.lowercased().contains("hevc") || selected.codec.lowercased().contains("hvc") || selected.codec.lowercased().contains("265") ? "hevc" : "h264"
+        let lowerCodec = selected.codec.lowercased()
+        let isHevc = lowerCodec.contains("hevc") || lowerCodec.contains("hvc") || lowerCodec.contains("hev") || lowerCodec.contains("265") || lowerCodec.contains("bytevc1")
+        let codecNorm = isHevc ? "hevc" : "h264"
         let b64Url = Data(media.utf8).base64EncodedString()
         return .cenc("hg-cenc-v1:\(request.episodeID):\(codecNorm):\(keyHex):\(b64Url)")
     }

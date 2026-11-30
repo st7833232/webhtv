@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.116",
+          "date": "2026-11-30",
+          "localizedDescription": "純匿名裝置自動輪換設計",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.116-b117/WebHTV-0.116-117.ipa",
+          "size": 39931671,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.115",
           "date": "2026-11-30",
           "localizedDescription": "改動是紅果套件的調整",

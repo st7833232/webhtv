@@ -301,7 +301,7 @@ private actor HongguoSDKPlayback {
         if let client {
             sdk = client
         } else {
-            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 0))
+            sdk = try OpenhongguoClient.create(options: ClientOptions(retryAttempts: 1, deviceResets: 1))
             client = sdk
         }
         let result: PlaybackResult
@@ -309,7 +309,7 @@ private actor HongguoSDKPlayback {
             result = try await sdk.resolvePlayback(request.episodeID)
         } catch let error as OpenhongguoError {
             if error.code == .anonymousLimited || error.code == .rateLimited {
-                cooldownUntil = Date().addingTimeInterval(max(60, Double(error.retryAfterMs) / 1000))
+                cooldownUntil = Date().addingTimeInterval(min(15, max(5, Double(error.retryAfterMs) / 1000)))
             }
             throw SpiderError.scriptFailed("紅果 SDK 取源失敗（\(error.code.rawValue)）")
         }

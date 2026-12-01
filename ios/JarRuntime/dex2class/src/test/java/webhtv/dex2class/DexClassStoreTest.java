@@ -124,4 +124,30 @@ class DexClassStoreTest {
         assertFalse(Files.exists(first), "stale dir of the same JAR must be removed");
         assertTrue(Files.exists(other), "other JARs' caches stay");
     }
+
+    /** Two stores of the same JAR (as a background prefetch and a foreground open would be) converting at once. */
+    @Test
+    void twoStoresConvertConcurrently() throws Exception {
+        SampleJar sample = SampleJar.build(tmp.resolve("work"), 26);
+        List<String> expected = reference(sample);
+        DexClassStore a = DexClassStore.open(sample.jar, null, tmp.resolve("cacheA"), "c1");
+        DexClassStore b = DexClassStore.open(sample.jar, null, tmp.resolve("cacheB"), "c1");
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.CyclicBarrier start = new java.util.concurrent.CyclicBarrier(2);
+            List<java.util.concurrent.Future<List<String>>> runs = new ArrayList<>();
+            for (DexClassStore s : new DexClassStore[]{a, b}) {
+                runs.add(pool.submit(() -> {
+                    start.await();
+                    return run(new DexJarClassLoader(s, null));
+                }));
+            }
+            for (java.util.concurrent.Future<List<String>> f : runs) assertEquals(expected, f.get());
+        } finally {
+            pool.shutdownNow();
+        }
+        // Same classes converted by both; bytes are not compared because dex2jar's output depends on
+        // identity-hash order, which differs between conversions inside one JVM (also without threads).
+        assertEquals(a.conversions(), b.conversions());
+    }
 }

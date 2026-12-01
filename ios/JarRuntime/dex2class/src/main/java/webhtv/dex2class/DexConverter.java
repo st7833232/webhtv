@@ -74,8 +74,20 @@ final class DexConverter {
         return new ArrayList<>(where.keySet());
     }
 
+    /**
+     * dex2jar's transformers are static instances shared by every converter (Dex2Asm.T_*), so conversions
+     * run one at a time across the whole process, not just per store.
+     */
+    private static final Object D2J_LOCK = new Object();
+
     /** Returns the JVM class file for {@code name}, or null when the DEX does not define it. */
     byte[] convert(String name) {
+        synchronized (D2J_LOCK) {
+            return convertLocked(name);
+        }
+    }
+
+    private byte[] convertLocked(String name) {
         int[] at = where.get(name);
         if (at == null) return null;
         if (superByDesc == null) headerPass();

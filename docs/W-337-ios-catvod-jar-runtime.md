@@ -360,3 +360,11 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 
 - `test` 6/6（含兩個與原版等價的比對）；Ponytail 已跑：無須修正（先前自查刪掉 `clearSlots` 一個沒用到的參數）。
 - 未驗證：Zero／iPhone 上的實際時間與記憶體（W-338）。
+
+## W-341 轉換鎖改全域（2026-12-01）
+
+- 原因：dex2jar 的轉換步驟（`Dex2Asm.T_*`）是所有轉換器共用的靜態物件；原本的鎖只在單一 `DexClassStore` 內，背景預轉與前景開站若各開一個 store，可能同時使用這些物件。改為 `DexConverter` 內一把全程序共用的鎖，轉換（含標註掃描）一次只跑一個。鎖的順序固定是「類別載入器 → store → 全域鎖」，不會死結。
+- 測試：`twoStoresConvertConcurrently`，兩個 store 同時轉換，輸出都與 javac 編譯版相同。
+- 輸出不變、不升 `CONVERTER_VERSION`：新的 JVM 依同樣順序整包轉換 xyqxbpq.jar，990 個 class 檔與 `7d6ac2fe` 逐 byte 相同。
+- 已知性質（原版 dex2jar 就是這樣）：同一個 JVM 內，第二次轉同一類別的 bytes 可能不同。依序轉兩次 990 類就有 251 類不同，原因是內部依物件 identity hash 排序。語意相同，所以快取與測試都不以 bytes 判斷等價。
+- 驗收規則（Manager #9701）：轉換是否成功，以**冷跑（空快取）`failedMethods=0`** 為準。暖跑命中快取時計數一律是 0，不能拿來當證據。xyqxbpq.jar 冷跑目前為 0。

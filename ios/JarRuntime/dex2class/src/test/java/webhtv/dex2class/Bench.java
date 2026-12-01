@@ -31,6 +31,10 @@ public final class Bench {
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             return;
         }
+        // Bytes allocated by this thread: the interpreter-independent cost (an interpreter pays per allocation too).
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
+        long alloc0 = threads.getCurrentThreadAllocatedBytes();
         long t0 = System.nanoTime();
         Path jar = Paths.get(a[1]);
         DexClassStore store = DexClassStore.open(jar, null, Paths.get(a[2]), "bench");
@@ -63,9 +67,11 @@ public final class Bench {
         for (MemoryPoolMXBean p : ManagementFactory.getMemoryPoolMXBeans()) {
             if (p.getType() == MemoryType.HEAP) peak += p.getPeakUsage().getUsed();
         }
-        System.out.printf("mode=%s openMs=%d workMs=%d totalMs=%d classBytes=%d heapPeakMiB=%.1f converterLoaded=%s %s%n",
+        System.out.printf("mode=%s openMs=%d workMs=%d totalMs=%d classBytes=%d allocMiB=%d heapPeakMiB=%.1f "
+                        + "converterLoaded=%s %s%n",
                 a[0], (tOpen - t0) / 1_000_000, (t1 - tOpen) / 1_000_000, (t1 - t0) / 1_000_000, bytes,
-                peak / 1048576.0, store.converterLoaded(), store.stats());
+                (threads.getCurrentThreadAllocatedBytes() - alloc0) >> 20, peak / 1048576.0,
+                store.converterLoaded(), store.stats());
         slow.sort(java.util.Collections.reverseOrder());
         System.out.println("slowest (us name bytes): " + slow.subList(0, Math.min(8, slow.size())));
     }

@@ -263,7 +263,7 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 
 ## W-339 手機端 DEX→class 轉換元件（Mac JVM 量測，2026-12-01）
 
-> herdr 工單 W-339（claude-dev-2），分支 `task/W-339`，底稿 `task/W-337` `13b12c5c`。依第 12 節使用者選的 C1（手機上轉換）。只在 Mac JVM 量測，**沒有在 Zero／iPhone 上跑過**。
+> herdr 工單 W-339（claude-dev-2），分支 `task/W-339`，底稿 `task/W-337` `13b12c5c`（派工寫 `origin/ios-poc` `9e82d1ca`，但本文件只在 `task/W-337` 上，要寫入本文件只能以它為底；新程式在獨立目錄，合併時不衝突）。依第 12 節使用者選的 C1（手機上轉換）。只在 Mac JVM 量測，**沒有在 Zero／iPhone 上跑過**。
 
 ### 程式與介面
 
@@ -281,7 +281,9 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 4. **重寫 dex2jar 的 `RemoveLocalFromSSA.removeLoopFromPhi`**（`FastRemoveLocalFromSSA.java`，衍生自 Apache-2.0 原檔並註明出處）：原版把每個 phi 的全部祖先集合複製到每個後代直到不動點，大方法上是平方級時間與記憶體；改為只傳「沒有／唯一一個／多個」來源，結果相同，每個節點最多變兩次。另把 `simpleAssign` 的逐筆 `Iterator.remove`（每次 O(n)）改為一次 `removeIf`。
    - 等價證據：xyqxbpq.jar 全部 2,128 個有 phi 的方法，原版與新版的替換結果逐一相同（以 locals 序號比對）；`FastRemoveLocalFromSSATest` 對自有樣本做同樣比對，故意改壞新版時測試會失敗（已實測）。
    - 原版 dex2jar 本身輸出不固定：同一 JAR 轉兩次，990 類中有 263 類 bytes 不同（以物件 identity hash 排序造成），所以不能用 bytes 相同當等價判準。
-5. **其他**：沿用 dex2jar CLI 預設跳過除錯資訊；DEX 035 輸出 class 版本 50、只算 max stack／locals（不算 stack map frame，HotSpot 對版本 50 會退回舊驗證器）；DEX 037 以上輸出版本 52，必須算 frame，否則驗證失敗（以 min-api 26 的樣本測過）。不套 dex2jar 的 `LambadaNameSafeClassAdapter`：JVM 類別名允許 `-`，改名反而會讓按 DEX 名稱找類別失敗（樣本的 `Named$-CC` 已驗證可載入）。
+5. **跳過用不到的套件**：由第 1 點涵蓋，沒有被載入的類別（含整個用不到的套件）不轉、不解析程式碼；只有第一次未命中時對全部類別讀一次類別層標註（不讀程式碼，`-Xint` 0.4～1.0 s），用來還原內部類別關係。
+6. **平行**：不做。dex2jar 的轉換步驟是共用的靜態物件（`Dex2Asm.T_*`），多執行緒同時轉換不安全，轉換一律序列化；類別載入本身也是一個接一個要。可行的平行是「背景預先轉換」：宿主在使用者點站前，於背景執行緒呼叫 `classBytes(主類別)`（見下方給 W-338 的建議）。
+7. **其他**：沿用 dex2jar CLI 預設跳過除錯資訊；DEX 035 輸出 class 版本 50、只算 max stack／locals（不算 stack map frame，HotSpot 對版本 50 會退回舊驗證器）；DEX 037 以上輸出版本 52，必須算 frame，否則驗證失敗（以 min-api 26 的樣本測過）。不套 dex2jar 的 `LambadaNameSafeClassAdapter`：JVM 類別名允許 `-`，改名反而會讓按 DEX 名稱找類別失敗（樣本的 `Named$-CC` 已驗證可載入）。
 
 ### 量測（Mac，arm64，JBR 17.0.14；`-Xint`＝只用直譯器，最接近 Zero，但 Zero 是 C++ 直譯器、比它慢，倍數未量）
 
@@ -296,11 +298,16 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 | **改寫後，閉包，`-Xint`，暖（快取命中）** | 0 | **0.70 s**（開啟 0.29 s＋讀 323 檔 0.40 s）| 7.9 MiB | 53 MiB |
 | 改寫後，閉包，JIT，冷／暖 | 323／0 | 7.2 s／0.37 s | 1,310／9.9 MiB | 1,109／66 MiB |
 | 整包 990 類，JIT，冷（比較用）| 990 | 8.7 s | 1,172 MiB | 1,464 MiB |
+| 整包 990 類，`-Xint`，冷（比較用）| 990 | 80.4 s | 695 MiB | — |
 | 自有樣本（`sample.DemoSpider`），`-Xint`，冷／暖 | 7／0（共 9 類）| 0.31 s／0.09 s | 11.9／3.9 MiB | 58／47 MiB |
 
 \* 各記憶體池峰值相加，會高於 `-Xmx`。
 
 - 單一 `XBPQ` 類別（182 KB，`detailContent` 等 3 個方法各約 7,000～10,000 條指令）就占冷啟動的大部分：`-Xint`、固定 1 GB 堆積下 **原版 74.0 s → 改寫後 38.3 s**（`RemoveLocalFromSSA` 41.4 s → 9.3 s）。其餘 322 類合計約 6 s（每類約 19 ms）。
+- 演算法層級（與直譯器速度無關的量）：
+  - 轉換類數／產出位元組：按需閉包 323 類、0.89 MB，整包 990 類、2.56 MB；實際按需載入只會更少。
+  - 配置量（執行緒配置的位元組，`-Xint`）：閉包冷 2,157 MiB、暖 7 MiB、整包 3,189 MiB。單一 `XBPQ` 類別：原版 2,126 MiB → 改寫後 1,907 MiB（−10%）。phi 改寫主要省的是**同時存活**的記憶體與時間，總配置量只少一成；剩下的配置大多來自 UnSSA 的每指令活躍陣列。
+  - 同一 `-Xint` 冷閉包重跑一次為 48.3 s（上表 53.9 s），單次量測有約 10% 的起伏。
 - 記憶體：轉換 `XBPQ` 時堆積需要 192～256 MB 之間；**W-338 的 Zero 在轉換期間堆積上限至少給 256 MB**。暖啟動只要個位數 MiB。
 - 對照 R7（Yingxia，Zero，模擬器）：178 類 217 s。我們在 `-Xint` 上 323 類 53.9 s；換到 Zero 會再慢一個未知倍數，**iPhone 上 `XBPQ` 首次轉換仍可能是分鐘級**，要 W-338 實測。
 

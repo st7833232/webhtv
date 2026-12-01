@@ -9,6 +9,7 @@
 - 分支 `task/W-338`，底稿 `origin/ios-poc` `9e82d1ca`，task guard `W-338`（standard）。
 - DEX→class 轉換器由 W-339／W-340（claude-dev-2，`task/W-340` `7d6ac2fe`）提供，不在本分支。本分支只用反射呼叫它，打包時以 `DEX2CLASS_LIBS` 指向它的 `build/runtime/`。
 - 證據：`.herdr-synapse/webhtv-dev/artifacts/w338/`。
+- 修訂 1（Reviewer F-1／F-2）：根目錄 `.gitignore` 的 `build/` 原本把 `ios/JarRuntime/build/` 整個擋掉，建置腳本與 OpenJDK patch 沒有進 `d6e6e488`。已加例外並補提交。另在第 4 節列出階段 1 必做事項。
 - 唯一下一步：Reviewer 審查 → 使用者以 SideStore 安裝 `artifacts/w338/WebHTV-0.1.117-1338-W338-jar-stage0.ipa`，在設定頁按「Java 執行環境自我檢查」回報（第 6 節）。
 
 ## 1. 做了什麼
@@ -97,6 +98,17 @@ App 包增加的部分：JDK jimage 29.7 MB、執行檔 +12.5 MB、host＋轉換
 - 真實第三方 JAR（XBPQ）是階段 1 的範圍。W-339／W-340 在 Mac 上量過：冷轉換約 30.7 s、轉換時需要堆積 ≥160 MB。本版 JVM 堆積上限設 192 MB。
 - `proxy()` 沒有橋接（樣本用不到；`shortcut:` 已註記，階段 1 補）。
 - 所有 JAR 站共用一條 JVM 工作執行緒（`shortcut:` 已註記），多站同時搜尋會排隊。
+
+### 階段 1 必做（Reviewer W-338 F-2；跑第三方 JAR 之前）
+
+1. **每次呼叫的期限**：`JVMWorker.run` 現在沒有逾時。一支卡住的爬蟲會佔住工作執行緒，之後所有 JAR 呼叫都得等。要加期限，逾時就讓該次呼叫失敗，並丟棄那支 JAR 的 class loader（`JarBoot.swift` 的 `shortcut:`）。
+2. **明確擋下危險 API**（W-337 §7.1 ④）：`Runtime.exec`／`ProcessBuilder`、`System.load`／`loadLibrary`、動態 class loader、反射存取宿主類別，都要由宿主依名稱拒絕（`Host.java` 的 `shortcut:`）。
+
+   現況靠建置特性擋住，但沒有逐項測試：
+   - 建立子行程：patch 讓 `ProcessImpl` 直接丟例外。
+   - Android 的 `DexClassLoader`：這裡沒有這個類別。
+   - `System.load`：靜態 JVM 找不到外部函式庫，呼叫原生方法時會失敗。
+3. **轉換器換成 W-342 版**（`CONVERTER_VERSION` w342.1）：這次的 IPA 打包的是 W-340 版。
 
 ## 5. Ponytail 審查
 

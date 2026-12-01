@@ -125,7 +125,13 @@ public final class Host {
         if (old != null) old.destroy();
     }
 
-    /** A JAR with classes.dex goes through the DEX converter (W-339); a plain class JAR loads as is. */
+    /**
+     * A JAR with classes.dex goes through the DEX converter (W-339); a plain class JAR loads as is.
+     * shortcut: no explicit deny list yet. Today child processes throw (the iOS patch stubs
+     * ProcessImpl), DexClassLoader does not exist here, and System.load finds no foreign library
+     * in a static JVM; stage 1 must still refuse exec / System.load* / dynamic loaders by name
+     * (W-337 §7.1 ④) before running a third-party JAR.
+     */
     private static ClassLoader loaderFor(File jar, String sha, File cacheRoot) throws Exception {
         boolean dex;
         try (ZipFile zip = new ZipFile(jar)) {

@@ -81,6 +81,8 @@ final class JVMWorker: Thread, @unchecked Sendable {
     /// "JVM 啟動 N ms" once the JVM has started, for the self-check line.
     private(set) var startReport = "JVM 尚未啟動"
 
+    // shortcut: no per-call timeout — a spider stuck in Java holds the worker and every later JAR
+    // call waits; stage 1 adds a deadline that fails the call and discards that JAR's loader.
     func run(_ json: String) async -> String {
         await withCheckedContinuation { continuation in
             condition.lock()

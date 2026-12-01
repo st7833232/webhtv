@@ -318,11 +318,11 @@ private actor HongguoSDKPlayback {
     func detail(seriesID sid: String) async throws -> String? {
         let sdk = try sdkClient()
         let series = try await sdk.getSeries(sid)
-        var episodes: [Episode] = []
+        var episodes: [Openhongguo.Episode] = []
         var cursor: String? = nil
         for _ in 0..<20 {
             try Task.checkCancellation()
-            let page = try await sdk.listEpisodes(sid, options: EpisodeOptions(cursor: cursor, pageSize: 200))
+            let page = try await sdk.listEpisodes(sid, options: Openhongguo.EpisodeOptions(cursor: cursor, pageSize: 200))
             episodes.append(contentsOf: page.items)
             if !page.hasMore || page.cursor.isEmpty { break }
             cursor = page.cursor

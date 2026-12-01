@@ -261,3 +261,21 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
   - 第 7.1 節第 6 點的 C1 快取規則生效；C2 的 class 包驗證不實作。
   - 第 9.2 節冷啟動改量：①下載原 JAR、驗雜湊 ②JVM 啟動 ③裝置上轉換（第一次）④類別載入＋`init` ⑤首頁；第二次（轉換快取命中）量 ②、④、⑤。
 - **白名單暫時保留**：階段 0／1 只執行自有樣本與指定的 JAR（以原 JAR 實際 bytes 的 SHA-256 比對）。是否取消白名單，等階段 1 結果出來再問使用者。
+
+## 13. 試驗階段 0 結果（W-338，2026-12-01）
+
+- 實作：`task/W-338` `d6e6e488`；詳細紀錄在 `docs/W-338-ios-jar-runtime-stage0.md`。DEX→class 轉換由 W-339／W-340（`task/W-340` `7d6ac2fe`）提供。
+- **Simulator 已驗證**（iPhone 17e、iOS 27）：自有樣本 DEX JAR 在手機端轉換後，由 OpenJDK Zero（無 JIT）執行。
+  - 首頁、分類、搜尋、詳情、播放網址全部通過，播放能起播。
+  - `vmmap` 顯示沒有任何可寫又可執行的記憶體。
+  - 開關關閉後，JAR 站從清單消失，JVM 不啟動。
+  - `swift test` 1631 個全過。
+- 量測（Simulator，Mac CPU，不代表 iPhone）：
+  - JVM 啟動 0.5～1.0 s；樣本載入（含轉換）0.15～0.37 s；各方法 0～0.35 s。
+  - footprint 增加約 20～35 MB。
+- **IPA**：40.72 MB → 55.07 MB（+14.35 MB）；App 包 +42.5 MB，其中 JDK jimage 29.7 MB。
+- **未驗證**：iPhone 實機。IPA 已交使用者，用設定頁的「Java 執行環境自我檢查」回報結果。
+- 實作時發現與本文第 6 節的差異：
+  - 靜態 iOS JVM 的 java.home 固定是 `<bundle>/lib`。
+  - Xcode 的 debug dylib 模式要關閉。
+  - Java 堆積依 W-340 的量測設為 192 MB。

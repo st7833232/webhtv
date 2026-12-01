@@ -93,7 +93,7 @@ public class DemoSpider extends Spider implements Named {
         synchronized (lock) {
             calls++;
         }
-        return sb.append("],\"calls\":").append(calls).append('}').toString();
+        return sb.append("],\"calls\":").append(calls).append(",\"mix\":").append(mix(page + 3)).append('}').toString();
     }
 
     @Override
@@ -117,6 +117,21 @@ public class DemoSpider extends Spider implements Named {
         return "{\"parse\":" + ("parse".equals(kind) ? 1 : 0) + ",\"url\":\"https://example.invalid/" + id + "."
                 + flag + "\",\"kind\":\"" + kind + "\",\"rates\":" + sum + ",\"helper\":\"" + helper + "\",\"asset\":\""
                 + asset() + "\"}";
+    }
+
+    /** Swap and lost-copy loops: phi values that interfere, the cases UnSSA has to split. */
+    static int mix(int n) {
+        int a = 1, b = 2, last = 0, x = 0;
+        for (int i = 0; i < n; i++) {
+            int t = a;
+            a = b;
+            b = t + i;
+        }
+        do {
+            last = x;
+            x = x + a;
+        } while (x < n * 7 && x > -1000);
+        return a * 1000 + b * 100 + last + x;
     }
 
     private static int parse(String pg) {

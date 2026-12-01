@@ -143,6 +143,7 @@ final class DexConverter {
     /** dex2jar's translator and IR pipeline; a method that fails to convert throws when called. */
     private final class Translator extends ExDex2Asm {
         private final StatedTransformer removeLocal;
+        private final FastUnSSATransformer unSsa = new FastUnSSATransformer();
 
         Translator(StatedTransformer removeLocal) {
             super(new DexExceptionHandler() {
@@ -166,7 +167,8 @@ final class DexConverter {
             this.removeLocal = removeLocal;
         }
 
-        /** Dex2Asm.optimize of dex2jar 2.4.39, step for step, with RemoveLocalFromSSA swapped for the linear one. */
+        /** Dex2Asm.optimize of dex2jar 2.4.39, step for step, with RemoveLocalFromSSA and UnSSATransformer
+         * swapped for the faster copies in this package. */
         @Override
         public void optimize(IrMethod irMethod) {
             T_CLEAN_LABEL.transform(irMethod);
@@ -188,7 +190,7 @@ final class DexConverter {
             removeLocal.transform(irMethod);
             T_REMOVE_CONST.transform(irMethod);
             T_TYPE.transform(irMethod);
-            T_UNSSA.transform(irMethod);
+            unSsa.transform(irMethod);
             T_TRIM_EX.transform(irMethod);
             T_IR_2_J_REG_ASSIGN.transform(irMethod);
         }

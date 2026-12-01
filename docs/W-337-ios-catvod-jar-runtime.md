@@ -322,3 +322,41 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 - 未驗證：Zero 與 iPhone 上的時間與記憶體（W-338）；`XBPQ` 實際按需載入的類數（需要相容層 stub，Mac 上只能量閉包上界）；DEX 037 以上的 frame 計算在「兩個 android 型別、DEX 內找不到共同父類」時退回 `java/lang/Object`（與原版 dex2jar 相同），真實 JAR 未遇過。
 - Ponytail：已跑（W-339 diff）。採納 2 項：補 `FastRemoveLocalFromSSATest`（並以故意改壞驗證會失敗）、刪除只供比對用的 `stock` 開關與 Bench `compare` 模式；1 項不改（測試用 JDK 提供者未關閉，只在測試 JVM 內，已加註）。
 - 量測重現：`build/runtime/*.jar`＋`build/classes/java/test` 為 classpath，`java [-Xint] webhtv.dex2class.Bench closure <jar> <cacheDir> <根類別>...`（同一 cacheDir 跑第二次＝暖）；`full <jar> <cacheDir>` 轉整包；`sample <out.jar>` 產生自有樣本。xyqxbpq.jar 是第三方檔，不進 repo。
+
+## W-340 轉換效率第二輪：UnSSA（2026-12-01）
+
+> herdr 工單 W-340（claude-dev-2），分支 `task/W-340`，底稿 `task/W-339` `b66cbde3`（含 `2a538eb7`）。只動 `ios/JarRuntime/dex2class/` 與本文件；W-338 用的介面不變。
+
+### 改了什麼
+
+- `FastUnSSATransformer.java`：dex2jar 2.4.39 `UnSSATransformer`（Apache-2.0）的複本，只改三處，決策不變：
+  1. `LiveA.merge` 每次都對每個 local 格子呼叫 `HashMap<Integer>.containsKey(i)`；格子編號超過 127 時，每次都會新配置一個 `Integer`。改成重複使用的 `boolean[]` 標記。
+  2. `genRegGraph` 的 `HashSet<Integer> excludeIdx` 同樣改成 `boolean[]`。
+  3. `markUsed` 的 `UniqueQueue`（LinkedList＋HashSet）改成 `ArrayDeque`；原有的 `used` 集合仍擋重複處理，結果相同。
+- 依據：JFR 配置取樣顯示 UnSSA 約 950 MB 配置中，`Integer` 裝箱 486 MB、LinkedList 節點 235 MB。
+- `DexConverter` 的 optimize 改用此類別；其餘步驟不變。
+
+### 等價證據
+
+- xyqxbpq.jar 全部 1,282 個在 UnSSA 時仍有 phi 的方法：原版與新版轉出的 IR 逐字相同（標籤名是 identity hash，依出現順序重新編號後比對）；原版跑兩次也逐字相同。
+- `StockEquivalenceTest.unSsaSameAsStock` 對自有樣本做同樣比對。樣本新增 `mix()`（互換與 lost-copy 迴圈，phi 會互相干擾）。故意拿掉「跳過 phi 格子」時測試會失敗（已實測）。另一個故意改壞的版本只會多出自己排斥自己的一條邊，UnSSA 結束後不再被讀取，所以不影響輸出，測試也測不出來。
+
+### 量測（Mac，`-Xint`；量測時這台機器負載平均約 25～60，時間有雜訊，同一批次內的比例才可比；配置量不受負載影響）
+
+| 項目 | 原版 dex2jar | W-339 | **W-340** |
+| --- | --- | --- | --- |
+| `XBPQ` 單類，固定 1 GB 堆積（同一批次）| 94.4 s | 50.5 s | **27.3 s** |
+| 其中 UnSSA | 21.4 s | 25.1 s | **6.0 s** |
+| `XBPQ` 單類配置量 | 2,132 MiB | 1,911 MiB | **1,212 MiB** |
+| 閉包 323 類，冷 | 70.7 s | 53.9／48.3 s | **30.7 s** |
+| 閉包配置量 | — | 2,157 MiB | **1,436 MiB** |
+| 閉包，暖（快取命中）| — | 0.70／0.56 s | 0.54 s |
+| 轉換期最低堆積 | — | 192～256 MB（192 MB OOM）| **128～160 MB**（160 MB 通過，`-Xint` 25.9 s；128 MB OOM）|
+
+- 閉包冷轉換比 W-339 少 36～43%，配置量少 33%，堆積下限從 >192 MB 降到 ≤160 MB。
+- 剩下的熱點（同一批次 `XBPQ`）：`RemoveLocalFromSSA` 其餘部分約 9.5 s、`Ir2JRegAssignTransformer` 約 8 s（其中約四成在 `SimpleLiveAnalyze.markUsed`，同樣是 UniqueQueue／HashSet 模式）。再做一輪估計只能再少約一成，本單不做，列為候選。
+
+### 驗證
+
+- `test` 6/6（含兩個與原版等價的比對）；Ponytail 已跑：無須修正（先前自查刪掉 `clearSlots` 一個沒用到的參數）。
+- 未驗證：Zero／iPhone 上的實際時間與記憶體（W-338）。

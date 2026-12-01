@@ -7,7 +7,8 @@
 - 目標：使用者 2026-12-01 約 15:53（台北）選「方案1」：iPhone 直接執行原版 CatVod JAR，不再逐支轉成 JS／PY（codex-dev 看板 #9596、#9603 轉述）。本輪只寫設計決策文件；範圍以「無 JIT、單一可信普通 DEX JAR 的真機試驗」為界。不改程式、不開實作。
 - 允收：現況與成本、做法比較（含不做）、無 JIT 限制與效能、Android API 依賴面、授權與安全、真機試驗範圍與驗收、回滾；研究證據附網址、讀取日期、等級（AGENTS.md 第 7 節）；Reviewer 核准。
 - 分支 `task/W-337`，底稿 `origin/ios-poc` `9e82d1cacb41544a1bb5d7877ef99eb9446b3927`（0.1.117）。只有本文件。
-- 證據：`.herdr-synapse/webhtv-dev/artifacts/w337/`（`research.md` 外部來源、`surf.txt`／`ext.txt` DEX 依賴統計、`appysv2-closure.txt`）。
+- 證據：`.herdr-synapse/webhtv-dev/artifacts/w337/`（`research.md` 外部來源、`surf.txt`／`ext.txt` DEX 依賴統計、`xbpq-closure.txt`、`appysv2-closure.txt`）。
+- 修訂 1（Reviewer `artifacts/w337-review-reviewer2.md` F-1～F-3）：§6.2 改量 `XBPQ` 閉包；C2 的裝置端驗證、快取、冷啟動改寫（§7.1、§9.2）；§7.3／§11 補第三方衍生程式的散布風險與選項。
 - 唯一下一步：Reviewer 審本文件；核准後由使用者決定是否開「試驗階段 0」實作單（第 9、11 節）。
 - Ponytail：只有文件、沒有程式碼變更，不適用。
 
@@ -79,7 +80,7 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 | A | **不做**：續逐支轉 JS／PY | 已在用（47 支 JS）| 最好（JavaScriptCore 直譯，已實測）| 每類 0.5–2 小時，JAR 更新要重寫；巨型類別（XYQHiker 2.3 萬行）重寫風險高 | 無新增 | 不受影響 |
 | B | **iOS 上直接直譯 DEX**（DexLoom 類）| **不可行**：沒有成熟實作（R9）；自寫等於重做 Dalvik＋整套 Java 類別庫 | — | 極大 | DexLoom MIT 但只能跑回傳 int 的靜態方法 | 同 C |
 | C1 | **方案一原樣**（Yingxia 路線）：內嵌 Zero＋**裝置上** dex2jar 按需轉換＋android stub | **可行**，有實作先例（R6）| 首次轉換是分鐘級（R7：217 s／178 類，模擬器）；暖機 ~1 s／次；RSS 數百 MB | Zero 建置與 patch、stub、橋接；dex2jar 也要在 Zero 裡跑 | OpenJDK GPL-2.0＋CPE、dex2jar Apache-2.0；可參考 Yingxia（GPL-3.0，與 WebHTV GPL-3.0 相容）| 違反 2.5.2，只能 SideStore |
-| **C2** | **建議：WebHTV 調整版**＝內嵌 Zero，但 **DEX→class 在電腦端做**：白名單 JAR 由現有工具鏈（`scripts/spider_pack.py` 一類）自動 dex2jar、驗證、連同原 JAR SHA-256 隨官方爬蟲包發布；App 只下載雜湊相符的 class 包來跑 | **可行**（R5、R6、R11、R14），轉換器不進 App | 去掉 R7 最大的 217 s；剩 JVM 啟動＋類別載入＋直譯，**真機數字未知，要階段 0 量** | 同 C1 減去裝置上轉換；多一個電腦端「轉換＋發包」步驟（自動，不是人工移植）| 同 C1；dex2jar 只在電腦端，不進 IPA | 同 C1 |
+| **C2** | **建議：WebHTV 調整版**＝內嵌 Zero，但 **DEX→class 在電腦端做**：白名單 JAR 由現有工具鏈（`scripts/spider_pack.py` 一類）自動 dex2jar、驗證；官方爬蟲包只發「原 JAR SHA-256 → class 包 SHA-256」白名單，class 包本身放在哪裡見第 7.3 節（建議放在原 JAR 旁邊，不隨 WebHTV 公開發布）；App 只下載雜湊相符的 class 包來跑 | **可行**（R5、R6、R11、R14），轉換器不進 App | 去掉 R7 最大的 217 s；剩 JVM 啟動＋類別載入＋直譯，**真機數字未知，要階段 0 量** | 同 C1 減去裝置上轉換；多一個電腦端「轉換＋發包」步驟（自動，不是人工移植）| 同 C1；dex2jar 只在電腦端，不進 IPA | 同 C1 |
 | D | **電腦端逐 JAR 轉成 JS**（TeaVM），在現有 JavaScriptCore＋`CatVodHost` 跑 | 理論上可（封閉世界在電腦端可接受）；但 TeaVM 反射受限（R12），XBPQ 用 Gson（反射）與 `javax.crypto`，類別庫涵蓋**未驗證** | 可能比 Zero 快（JSC 直譯器＋無 JVM 啟動），未驗證 | 每個 JAR 都要能整包編譯通過，失敗要逐類修 | TeaVM Apache-2.0；無 GPL 原生碼進 App | 和現有 JS 爬蟲同一性質 |
 | E | **方案二**：Android 宿主＋type 4 | 可行但要常駐宿主 | 依網路 | 宿主服務維運 | — | 不影響 App；使用者未選 |
 | F | 除錯器 JIT（StikDebug）| 每次手動，不是產品 | 好 | — | — | 不能當前提（R4）|
@@ -116,40 +117,63 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 
 結論：外部依賴分三層——JDK（`java.*`、`javax.crypto`、`javax.net.ssl`）、第三方函式庫（OkHttp、Gson、org.json、Jsoup，FongMi 由宿主 `App.get().getClassLoader()` 當父載入器提供，`app/.../JarLoader.java:76`）、Android 框架與 CatVod 宿主類別。大 JAR 還依賴 FongMi 宿主的 QuickJS、RxHttp、SMB、zxing。
 
-### 6.2 試驗候選的閉包：`xyqxbpq.jar` 的 `AppYsV2`
+### 6.2 試驗類別的閉包：`xyqxbpq.jar` 的 `XBPQ`（與對照用的 `AppYsV2`）
 
-jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.init`，`JarLoader.java:127`）追 import 與同套件引用：JAR 內 8 個類別；外部非 `java.*` 型別 27 個：
+方法：同一支 `xyqxbpq.jar`（sha256 `7b732f22…9e16`）用 jadx 反編譯，從 `XBPQ`＋`Init`（FongMi 載入時一定先呼叫 `Init.init`，`JarLoader.java:127`）出發，追 import 與同套件引用。證據 `artifacts/w337/xbpq-closure.txt`（對照：`appysv2-closure.txt`）。同套件比對短類名（混淆後的 `A`、`B`…）會多算，所以這是**上界**，不是精確呼叫圖。
 
-- Android 8：`Application`、`Context`、`Uri`、`Build`、`Handler`、`Looper`、`TextUtils`、`Toast`
-- CatVod 宿主 2：`crawler.Spider`、`crawler.SpiderDebug`
-- OkHttp 10：`OkHttpClient`、`Request`、`Response`、`Call`、`Cookie`、`CookieJar`、`FormBody`、`HttpUrl`、`MediaType`、`RequestBody`
-- `javax.net.ssl` 4、`org.json` 3；另 `java.*` 21 個。
+| | `XBPQ`＋`Init` | `AppYsV2`＋`Init` |
+| --- | ---: | ---: |
+| JAR 內類別（上界）| 232 | 8 |
+| 外部非 `java.*` 型別 | 60 | 27 |
+| `java.*` 型別 | 48 | 21 |
 
-（jadx 原始碼層的近似閉包；實際以 DEX 呼叫圖為準，試驗階段 0 要用工具驗證。）
+`XBPQ` 比 `AppYsV2` 多出的外部依賴：
+
+- **UI**：`android.app.Activity`、`AlertDialog`、`DialogInterface`、`view.View`／`WindowManager`／`Display`／`InputMethodManager`、`widget.Button`／`EditText`／`FrameLayout`／`ImageView`／`LinearLayout`／`TextView`、`graphics.drawable.ColorDrawable`、`util.TypedValue`、`android.R`。
+- **WebView**：`android.webkit.WebView`／`WebSettings`／`CookieManager`／`CookieSyncManager`。
+- **其他**：`SharedPreferences`、`android.util.Base64`、`os.SystemClock`、Gson（含 `@SerializedName`）、`javax.crypto`（`Cipher`、`IvParameterSpec`、`SecretKeySpec`）、`com.google.net.cronet.okhttptransport.CronetInterceptor`、`java.io.File*`、`java.net.Socket`、`java.util.concurrent.Executors`。
+
+閉包內的高風險呼叫點，逐一讀過原始碼（字串以 JAR 內 `HaB.d` 的 XOR 規則在電腦端解碼，只讀不執行）：
+
+| 位置（jadx）| 內容 | 何時走到 | 試驗中的處理 |
+| --- | --- | --- | --- |
+| `XBPQ.java:1836`、`:6057` → `merge/xbpq/j/k.java:188` | `k.A("内置网页浏览器"／"本站需要验证", …)` 開一個 `WebView` 對話框讓使用者過驗證 | 站方要求驗證時才走 | **這是驗證碼／人機驗證流程，本來就在禁止範圍**。WebView stub 丟例外，該次呼叫失敗；試驗站要挑不觸發驗證的站 |
+| `merge/xbpq/j/l.java:98` | `Runtime.getRuntime().exec("chmod 777 " + file)`（寫設定快取檔後）| 由 `merge/xbpq/d/f.java:46`、`d/g.java:60` 存檔時呼叫；能否從 `XBPQ` 的一般流程走到，靜態搜尋**無法確定** | `exec` 一律擋；該呼叫外層已 `try/catch(Exception)`（`l.java:97-101`），檔案照樣寫入，不影響結果 |
+| `XBPQ.java:6355` 等 5 處 | `InetAddress.getLocalHost()` | 取本機位址組字串 | stub 回固定回送位址 |
+| `merge/xbpq/k/i.java:83-101`、`merge/xyq0208/C0296.java:131-149` | 自訂 `SSLSocketFactory.createSocket` | OkHttp 設「信任全部憑證」時 | OkHttp 殼不走 Java socket，這些類別會載入但不會被呼叫 |
+| `merge/xbpq/b/p.java:690` | `CronetInterceptor` | `switch` 的預設分支 | 類別缺少就讓該分支失敗；要在階段 1 確認試驗站不走這個分支 |
+
+結論：`XBPQ` **不是**原文說的「依賴面都在前五層內」：它多了 UI、WebView、`exec`、Cronet 這幾條，但都能用 stub 擋下，而且都不在一般「首頁／分類／搜尋／詳情／播放」路徑上（WebView 只在驗證時出現；`exec` 已被 try/catch 包住）。階段 1 仍選 `XBPQ`，理由是設定中有 9 站、iOS 有 `XBPQ.js` 可對照；但試驗站有兩個條件：①FongMi 與 `XBPQ.js` 都能正常播放，②沒有出現「本站需要验证」。如果 9 站都會觸發驗證或 Cronet 分支，就改用依賴最小的 `AppYsV2`（同一支 JAR，閉包 8 類）當階段 1。
 
 ### 6.3 相容層要提供什麼（只做一次，跨 JAR 共用）
 
 | 層 | 要提供的 | 做法 | 試驗階段 0／1 需要 |
 | --- | --- | --- | --- |
 | CatVod 宿主 | `com.github.catvod.crawler.Spider`（13 方法空實作）、`SpiderDebug`、`SpiderApi`；`Init`／`Proxy` 的靜態呼叫慣例（`JarLoader.java:127`、`:141`）；`siteKey` 欄位 | 照 `catvod/src/main/java/com/github/catvod/crawler/Spider.java` 寫 Java 版宿主類別，橋接到 `SpiderRuntime` | 要 |
-| Android 框架 | `Context`（只給 `getSharedPreferences`、`getCacheDir`／`getFilesDir` 指向 App 沙盒內專用資料夾）、`SharedPreferences`（接 `StorageHost`）、`TextUtils`、`android.util.Base64`、`Uri`、`Build`（固定值）、`Handler`／`Looper`（單執行緒佇列）、`Toast`／`Log`（轉 log）| 自寫最小 stub，**只補 JAR 實際引用到的方法**，沒實作的方法丟 `UnsupportedOperationException` 並記錄類別＋方法名 | 要（`XBPQ` 用 `Context`、`SharedPreferences` 5 處、`Base64`、`TextUtils`）|
+| Android 框架 | `Context`（只給 `getSharedPreferences`、`getCacheDir`／`getFilesDir` 指向 App 沙盒內專用資料夾）、`SharedPreferences`（接 `StorageHost`）、`TextUtils`、`android.util.Base64`、`Uri`、`Build`（固定值）、`Handler`／`Looper`（單執行緒佇列）、`Toast`／`Log`（轉 log）| 自寫最小 stub，**只補 JAR 實際引用到的方法**，沒實作的方法丟 `UnsupportedOperationException` 並記錄類別＋方法名 | 要（`XBPQ` 用 `Context`、`SharedPreferences`、`Base64`、`TextUtils`、`SystemClock`；UI／WebView 類只要能載入、呼叫就丟例外，見第 6.2 節）|
 | 網路 | `okhttp3` 的 `OkHttpClient`／`Request`／`Response`／`Call`／`FormBody`／`MediaType`／`Cookie(Jar)`／`HttpUrl`；`javax.net.ssl` 只到「信任全部」這類設定 API 的空殼 | **不搬真 OkHttp**（4.x 是 Kotlin，要 kotlin-stdlib；3.x 的 socket／TLS 依賴 JDK 網路堆疊），寫同名 API 的薄殼，送出走既有 `HTTPHost`（`URLSession`，沿用 App 的代理、DNS、標頭、逾時與 Cookie 規則）| 要 |
 | JSON／HTML | `org.json`（Android 內建，JDK 沒有）、Gson、Jsoup | `org.json`、Gson、Jsoup 都是純 Java，可原樣打包進執行環境（授權見第 7 節）| `org.json`＋Gson 要 |
 | JDK | `java.util`、`regex`、`text`、`nio.charset`、`security.MessageDigest`、`javax.crypto`（AES／DES／RSA）、`java.net.URLEncoder`、`InetAddress` | 由所選 JVM 的類別庫提供；`InetAddress`、`Socket`、`Runtime.exec`、`System.load*`、`DexClassLoader` 一律擋（第 7 節）| 要（不含被擋的）|
-| 本輪不提供 | `WebView`、`View`／`widget`（UI）、`android.media`、QuickJS（FongMi 宿主）、RxHttp、SMB／WebDAV、zxing、protobuf 依賴的大 JAR、任何 `.so` | 用到就讓該站載入失敗並報出缺哪個類別 | 不要 |
+| 本輪不提供 | `WebView`、`View`／`widget`／`AlertDialog`（UI；只給「呼叫就丟例外」的空類別，讓含這些參照的類別能載入）、Cronet、`android.media`、QuickJS（FongMi 宿主）、RxHttp、SMB／WebDAV、zxing、protobuf 依賴的大 JAR、任何 `.so` | 用到就讓該站載入失敗並報出缺哪個類別 | 不要 |
 
-做一次就能跨 JAR 共用的是前五層；「本輪不提供」那層決定了大 JAR（`spider.jar`、`xiaosa-0807.jar`、`river-fman.jar`）的多數類別仍跑不動，第一輪只鎖定 `xyqxbpq.jar` 這種小依賴面的 JAR。
+做一次就能跨 JAR 共用的是前五層；`XBPQ` 另需第六層的「能載入、不能用」空類別（第 6.2 節）。「本輪不提供」那層決定了大 JAR（`spider.jar`、`xiaosa-0807.jar`、`river-fman.jar`）的多數類別仍跑不動，第一輪只鎖定 `xyqxbpq.jar` 這種小依賴面的 JAR。
 
 ## 7. 授權與安全
 
 ### 7.1 只跑可信 JAR（信任界線）
 
-1. **白名單以實際 bytes 為準**：只執行 SHA-256 列在白名單上的 JAR。白名單隨官方爬蟲包（`SpiderPack` manifest，既有雜湊驗證機制）發布，由我們在電腦端審過才加入。**不能沿用 `JarFingerprints`**：它只記「上次看到的雜湊」、連不上時沿用舊值（`SpiderPack.swift:394-396`），是給類別對應判斷失效用的，不是授權執行用的；執行前要對這次實際下載、實際要轉換的 bytes 重新算雜湊並比對白名單。
+1. **白名單以實際 bytes 為準**：白名單隨官方爬蟲包（`SpiderPack` manifest，既有雜湊驗證機制）發布，由我們在電腦端審過、轉換過才加入，每筆是「原 JAR SHA-256、class 包 SHA-256、轉換器版本、相容層最低版本」。C2 下裝置端驗兩件事：
+   - 設定檔這一站引用的原 JAR：這次實際下載的 bytes 算 SHA-256，必須在白名單上（只算雜湊，不解開、不執行原 JAR）。
+   - 要執行的 class 包：這次實際下載的 bytes 算 SHA-256，必須等於白名單上對應的值。
+
+   **不能沿用 `JarFingerprints`**：它只記「上次看到的雜湊」、連不上時沿用舊值（`SpiderPack.swift:394-396`），是給類別對應判斷失效用的，不是授權執行用的。
 2. **來源**：JAR 只從設定檔同源的 HTTPS 位址取得（沿用 drpy／Python 的同源＋HTTPS 規則，IOS-POC-6B、7A）；匯入檔案（無來源）不執行。
 3. **明確 opt-in**：設定頁開關，預設關；開啟時說明「會執行設定檔提供的 Java 程式」。
 4. **不支援動態載入與 native**：`DexClassLoader`／`PathClassLoader`、`System.load`／`loadLibrary`、`Runtime.exec`／`ProcessBuilder`、反射存取相容層以外的宿主類別，一律丟例外並使該站載入失敗。JAR 內有 `.so` 或加密 payload（H 類）直接拒絕，不嘗試。
 5. **資源邊界**：檔案只能寫 App 沙盒內每個 JAR 一個專用資料夾；網路只能經 OkHttp 殼 → `HTTPHost`（沒有原生 socket）；每次呼叫有逾時（比照 `JavaScriptSpiderRuntime` 預設 30 秒，`JavaScriptSpiderRuntime.swift:24`；逾時後該 JAR 的執行緒要能被中止或整個執行環境丟棄重建）；一個 JAR 一個隔離的類別載入器，站與站之間不共享靜態狀態（對應 FongMi 的 `md5(jar)+siteKey`）。
-6. **轉換快取**：key＝原 JAR SHA-256＋轉換器版本＋相容層版本；任一變動就重轉。快取檔也驗雜湊，被改動就丟棄。
+6. **快取**：
+   - C2：裝置端沒有轉換，只快取下載來的 class 包。key＝class 包 SHA-256；每次載入前重算雜湊，不符就刪掉重新下載。白名單改版或相容層版本低於白名單要求時，該筆失效。
+   - C1（只在使用者選手機端轉換時適用）：key＝原 JAR SHA-256＋轉換器版本＋相容層版本，任一變動就重轉；轉出的 class 也記雜湊，被改動就丟棄。
 
 ### 7.2 既有限制不變
 
@@ -160,6 +184,10 @@ jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.
 - WebHTV 本身是 GPL-3.0（`LICENSE.md`）。
 - OpenJDK（openjdk/mobile）是 GPL-2.0＋Classpath Exception（R5）。CPE 允許與其他授權的獨立模組連結；但我們若修改 JVM（Yingxia 就有本地 patch），修改後的 JVM 原始碼要一起公開。**實作前要確認 GPL-2.0＋CPE 靜態連結進 GPL-3.0 App 的相容性**，本文不下法律結論。
 - 參考或引入 Yingxia 的 stub／patch：GPL-3.0-only，與 WebHTV 相容，要保留著作權與出處。它的 Unicorn／Keystone 授權疑問（R6 自述「still an open question」）只跟保護庫模擬有關，本設計不引入。
+- **第三方 JAR 衍生程式碼的散布（C2 特有）**：class 包是第三方 JAR 轉出來的程式，原作者與授權都不明。如果隨 WebHTV 官方爬蟲包公開發布，等於 WebHTV 的公開 repo／release 再散布第三方程式，這是 C1 沒有的風險（C1 只在使用者自己的手機上轉）。界線比照 W-333／W-334：WebHTV 公開的東西不帶站台內容與第三方程式。可選的放法：
+  1. **class 包放在原 JAR 旁邊**（使用者的設定庫，例如 `jar/xyqxbpq.classes.jar`），WebHTV 官方包只發雜湊白名單。可見度與原 JAR 相同：原 JAR 現在就在使用者的公開 repo（`st7833232/recha` 為 public，2026-12-01 以 `gh api` 確認）。WebHTV 本身不新增散布。**建議**。
+  2. class 包隨 WebHTV 官方爬蟲包公開發布：最省事，但就是上面的再散布風險。**不建議**。
+  3. 只發雜湊白名單，由手機自己轉並快取（C1 的轉換＋C2 的白名單）：不散布任何衍生程式，代價是首次使用的轉換時間（R7 的分鐘級）回來了。
 - dex2jar（Apache-2.0）在 C2 只用在電腦端，不進 IPA。Gson（Apache-2.0）、Jsoup（MIT）可打包。`org.json` 要選授權乾淨的實作（例如 AOSP libcore 的 Apache-2.0 版本），實作時確認。
 - **App Store**：2.5.2 明文禁止（R1）。這個功能只能存在於 SideStore 散布的版本，送審版本（若將來有）必須在編譯期整個拿掉，不只是關開關。
 
@@ -171,8 +199,8 @@ jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.
 
 ### 9.1 樣本
 
-- **階段 0（自有樣本）**：自己寫一支最小 Spider（Java 原始碼進 repo，用 `d8` 編成 DEX 再包 JAR）：`homeContent` 回固定 JSON、`categoryContent` 透過 OkHttp 殼打一個本機假站、`playerContent` 回 m3u8。只驗證「DEX → 轉換 → 無 JIT 執行 → `SpiderRuntime` → UI」整條路通，與任何第三方 JAR 無關。
-- **階段 1（一支合法原 JAR、一個類別）**：使用者目前設定（recha `e790bb21` 的 `wang-movie.json`）已引用的 `./jar/xyqxbpq.jar`（sha256 `7b732f2289236619b791d9c5a0d862d42c9bf3e5bb6123a6982736329bbe9e16`，DEX 1.58 MB、990 類、無 `.so`、無保護層、無 protobuf），類別 `csp_XBPQ`（設定中 9 站），挑 1 站。理由：依賴面在第 6.3 節前五層內；iOS 已有 `ios/Spiders/XBPQ.js` 移植版，可對同一站同一輸入逐方法比對輸出（黃金對照）。
+- **階段 0（自有樣本）**：自己寫一支最小 Spider（Java 原始碼進 repo，用 `d8` 編成 DEX 再包 JAR）：`homeContent` 回固定 JSON、`categoryContent` 透過 OkHttp 殼打一個本機假站、`playerContent` 回 m3u8。只驗證「DEX →（電腦端）轉換 → 無 JIT 執行 → `SpiderRuntime` → UI」整條路通，與任何第三方 JAR 無關。
+- **階段 1（一支合法原 JAR、一個類別）**：使用者目前設定（recha `e790bb21` 的 `wang-movie.json`）已引用的 `./jar/xyqxbpq.jar`（sha256 `7b732f2289236619b791d9c5a0d862d42c9bf3e5bb6123a6982736329bbe9e16`，DEX 1.58 MB、990 類、無 `.so`、無保護層、無 protobuf），類別 `csp_XBPQ`（設定中 9 站），挑 1 站。理由：一般流程的依賴在第 6.3 節前五層內，UI／WebView／`exec` 只在驗證或存檔分支出現且可擋（第 6.2 節的實測與試驗站條件）；iOS 已有 `ios/Spiders/XBPQ.js` 移植版，可對同一站同一輸入逐方法比對輸出（黃金對照）。
 - 不選：`river-fman.jar`（sha256 `3133519d…`，3,927 類，含 `np.protect` 27 類保護層與 protobuf）、`spider.jar`／`xiaosa-0807.jar`（依賴 QuickJS、RxHttp）、任何 H 類 JAR。
 
 ### 9.2 驗收（階段 1）
@@ -181,8 +209,8 @@ jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.
 | --- | --- |
 | 功能 | `init`、首頁、分類第 1／2 頁、搜尋、詳情、播放 6 個方法對同一站的輸出，與 `XBPQ.js` 正規化後（排序、空白）的片單 ID、片名、集數、播放網址一致；不一致要逐項列原因 |
 | 播放 | iPhone 上起播、持續播放 2 分鐘以上、拖動（seek）一次成功 |
-| 無 JIT | 真機上執行環境不呼叫 `mmap(PROT_EXEC)`／`MAP_JIT`；以真機實跑不被系統終止為準（Simulator 不能代表這點）|
-| 冷啟動 | 第一次載入（含 DEX 轉換與快取寫入）時間；第二次（快取命中）時間。門檻：快取命中後 `init`＋首頁 ≤ 3 秒（同網路下 `XBPQ.js` 的值一併記錄）|
+| 無 JIT | 「不呼叫 `mmap(PROT_EXEC)`／`MAP_JIT`」由 Claude 在 Simulator 用 Instruments／符號檢查（`nm` 看 JVM 靜態庫有沒有參照 `MAP_JIT`、`pthread_jit_write_protect_np`）確認；真機只看實跑時有沒有被系統終止，Simulator 不能代表這點 |
+| 冷啟動 | C2 下裝置端沒有轉換。分段量：①第一次（下載原 JAR 算雜湊＋下載 class 包＋驗雜湊）②JVM 啟動 ③類別載入＋`Init`／`init` ④首頁。第二次（class 包已快取）再量 ②～④。門檻：已快取時 ②～④ 合計 ≤ 3 秒（同網路下 `XBPQ.js` 的值一併記錄）|
 | 熱路徑 | 每個方法的耗時，與 `XBPQ.js` 比；超過 3 倍要列為風險 |
 | 記憶體 | 峰值常駐記憶體（Xcode Instruments 或 `os_proc_available_memory`），堆積上限先設 256 MB；峰值超過 300 MB 或被系統終止列為風險 |
 | 體積 | IPA 增加量（JVM＋類別庫＋相容層）|
@@ -199,12 +227,12 @@ jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.
 
 - 新執行環境放在獨立 Swift target／framework，App 只透過 `SpiderRuntime` 接；功能開關預設關。
 - 解析順序維持：已移植的 JS／PY（registry）優先 → IOS-POC-55 類別對應 → 最後才是 JAR 執行環境，所以開關關閉或移除時，現有可用站台行為完全不變。
-- 回滾＝關開關（使用者端立即生效）；程式層回滾＝revert 該實作 commit（只有新 target＋註冊一行）。轉換快取在 App 沙盒專用資料夾，關閉時一併清除。
+- 回滾＝關開關（使用者端立即生效）；程式層回滾＝revert 該實作 commit（只有新 target＋註冊一行）。class 包快取（C2）或轉換快取（C1）放在 App 沙盒專用資料夾，關閉時一併清除。
 - `docs/IOS_SPIDER_RUNTIME_SPEC.md` 的「不執行 DEX」原則只在階段 1 驗收通過、使用者核准上線後才改寫；試驗期間在該文件加一行註記指向本文件。
 
 ## 11. 建議與待使用者決定
 
-**建議：採 C2（內嵌 Zero＋電腦端轉換＋白名單），先做階段 0（自有樣本），通過後再做階段 1（`xyqxbpq.jar` 的 `XBPQ`，一站）。現有 JS／PY 爬蟲維持優先，不移除。**
+**建議：採 C2（內嵌 Zero＋電腦端轉換＋白名單，class 包放在原 JAR 旁邊、不隨 WebHTV 公開發布），先做階段 0（自有樣本），通過後再做階段 1（`xyqxbpq.jar` 的 `XBPQ`，一站）。現有 JS／PY 爬蟲維持優先，不移除。**
 
 估時（Claude 實際作業時間，網路與建置等待另計）：
 
@@ -215,9 +243,10 @@ jadx 反編譯後從 `AppYsV2`＋`Init`（FongMi 載入時一定先呼叫 `Init.
 需要使用者決定的（Manager 彙整後再問）：
 
 1. **核准階段 0 實作（建議）**。這是新範圍，也是二進位層級的變動：App 會多出 JVM，體積增加量未知，還有 GPL 原始碼公開義務。核准後依 AGENTS.md 第 7 節另開實作單。
-2. **轉換放在哪裡**：
-   - 電腦端（C2，建議）：只有白名單上的 JAR 會跑，首次使用不必等數分鐘。
-   - 手機端（C1，最接近你選的方案一原文）：任何 JAR 都自動轉，但第一次要等很久，「只跑可信 JAR」的界線也比較弱。
+2. **轉換放在哪裡、轉好的檔案放在哪裡**（第 7.3 節）：
+   - 電腦端轉換，轉好的檔案放在你設定庫裡原 JAR 旁邊（建議）：只有白名單上的 JAR 會跑，首次使用不必等數分鐘；WebHTV 公開的爬蟲包不帶第三方程式。代價：轉好的檔案會跟原 JAR 一樣出現在你的公開設定庫。
+   - 電腦端轉換，轉好的檔案隨 WebHTV 官方爬蟲包公開發布：最省事，但 WebHTV 會公開再散布來源與授權不明的第三方程式。不建議。
+   - 手機端轉換（最接近你選的方案一原文）：不散布任何轉換後的程式；但第一次開站要等很久（他人實測模擬器上分鐘級）。若同時保留白名單，安全界線不變；不保留白名單，就是任何 JAR 都會跑。
 3. 不做：維持逐支移植（A）。
 
 本輪**未驗證**：所有效能、記憶體、體積數字都只來自 Yingxia 的模擬器量測（R7）；Zero 在 iPhone 上的實際表現、libffi 行為、我們這邊的 IPA 增量，都沒有實測。

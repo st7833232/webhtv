@@ -32,7 +32,7 @@ import java.util.zip.CRC32;
 public final class DexClassStore {
 
     /** Bump whenever conversion output can change (dex2jar version, flags, translator code). */
-    public static final String CONVERTER_VERSION = "d2j2.4.39-w339.1";
+    public static final String CONVERTER_VERSION = "d2j2.4.39-w342.1";
     private static final String INDEX = "classes.idx";
 
     private final Path jar;

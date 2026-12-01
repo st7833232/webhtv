@@ -35,6 +35,7 @@ public final class Bench {
         com.sun.management.ThreadMXBean threads =
                 (com.sun.management.ThreadMXBean) ManagementFactory.getThreadMXBean();
         long alloc0 = threads.getCurrentThreadAllocatedBytes();
+        long cpu0 = threads.getCurrentThreadCpuTime(); // unlike wall time, not inflated when the machine is loaded
         long t0 = System.nanoTime();
         Path jar = Paths.get(a[1]);
         DexClassStore store = DexClassStore.open(jar, null, Paths.get(a[2]), "bench");
@@ -67,9 +68,10 @@ public final class Bench {
         for (MemoryPoolMXBean p : ManagementFactory.getMemoryPoolMXBeans()) {
             if (p.getType() == MemoryType.HEAP) peak += p.getPeakUsage().getUsed();
         }
-        System.out.printf("mode=%s openMs=%d workMs=%d totalMs=%d classBytes=%d allocMiB=%d heapPeakMiB=%.1f "
+        System.out.printf("mode=%s openMs=%d workMs=%d totalMs=%d cpuMs=%d classBytes=%d allocMiB=%d heapPeakMiB=%.1f "
                         + "converterLoaded=%s %s%n",
-                a[0], (tOpen - t0) / 1_000_000, (t1 - tOpen) / 1_000_000, (t1 - t0) / 1_000_000, bytes,
+                a[0], (tOpen - t0) / 1_000_000, (t1 - tOpen) / 1_000_000, (t1 - t0) / 1_000_000,
+                (threads.getCurrentThreadCpuTime() - cpu0) / 1_000_000, bytes,
                 (threads.getCurrentThreadAllocatedBytes() - alloc0) >> 20, peak / 1048576.0,
                 store.converterLoaded(), store.stats());
         slow.sort(java.util.Collections.reverseOrder());

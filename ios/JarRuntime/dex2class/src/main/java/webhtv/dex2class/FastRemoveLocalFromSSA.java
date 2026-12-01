@@ -2,7 +2,8 @@
  * Derived from dex2jar's com.googlecode.dex2jar.ir.ts.RemoveLocalFromSSA
  * (de.femtopedia.dex2jar:dex-ir 2.4.39, https://github.com/ThexXTURBOXx/dex2jar), Apache License 2.0.
  * Changed for W-339: removeLoopFromPhi rewritten to run in linear time and memory, simpleAssign removes in one
- * pass; the rest is unchanged.
+ * pass. W-342: the replaced locals leave method.locals in one pass, and fixReplace follows each chain once
+ * (stock loop kept for cycles). The rest is unchanged.
  */
 package webhtv.dex2class;
 
@@ -183,7 +184,50 @@ final class FastRemoveLocalFromSSA extends StatedTransformer {
         return true;
     }
 
-    static <T> void fixReplace(Map<Local, T> toReplace) {
+    /**
+     * Points every replacement at the end of its chain (a local that is not replaced, or replaces itself).
+     * Stock sorted all entries and rescanned until nothing changed, every time it was called; without a cycle its
+     * fixpoint is exactly that chain end, found here once per local. A cycle of two or more locals makes the stock
+     * result depend on scan order, so that case still runs the stock loop.
+     */
+    static void fixReplace(Map<Local, Local> toReplace) {
+        Map<Local, Local> end = new HashMap<>();
+        Set<Local> onPath = new HashSet<>();
+        List<Local> path = new ArrayList<>();
+        for (Local start : toReplace.values()) {
+            Local x = start;
+            Local found;
+            while (true) {
+                found = end.get(x);
+                if (found != null) {
+                    break;
+                }
+                Local n = toReplace.get(x);
+                if (n == null || n == x) {
+                    found = x;
+                    break;
+                }
+                if (!onPath.add(x)) {
+                    fixReplaceStock(toReplace);
+                    return;
+                }
+                path.add(x);
+                x = n;
+            }
+            for (Local p : path) {
+                end.put(p, found);
+            }
+            end.put(start, found);
+            path.clear();
+            onPath.clear();
+        }
+        for (Map.Entry<Local, Local> e : toReplace.entrySet()) {
+            e.setValue(end.get(e.getValue()));
+        }
+    }
+
+    /** dex2jar 2.4.39's fixReplace, unchanged. */
+    static <T> void fixReplaceStock(Map<Local, T> toReplace) {
         List<Map.Entry<Local, T>> set = new ArrayList<>(toReplace.entrySet());
         set.sort(Comparator.comparingInt(localTEntry -> localTEntry.getKey().lsIndex));
 
@@ -240,8 +284,11 @@ final class FastRemoveLocalFromSSA extends StatedTransformer {
             replacePhi(phiLabels, toReplace, set);
         }
 
-        for (Local local : toReplace.keySet()) {
-            method.locals.remove(local);
+        if (!toReplace.isEmpty()) {
+            // Stock called ArrayList.remove(Object) per key, a full scan each time. One pass that drops the first
+            // occurrence of each key leaves the same list in the same order.
+            Set<Local> pending = new HashSet<>(toReplace.keySet());
+            method.locals.removeIf(pending::remove);
             irChanged = true;
         }
         if (!toReplace.isEmpty()) {

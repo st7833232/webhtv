@@ -368,3 +368,54 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 - 輸出不變、不升 `CONVERTER_VERSION`：新的 JVM 依同樣順序整包轉換 xyqxbpq.jar，990 個 class 檔與 `7d6ac2fe` 逐 byte 相同。
 - 已知性質（原版 dex2jar 就是這樣）：同一個 JVM 內，第二次轉同一類別的 bytes 可能不同。依序轉兩次 990 類就有 251 類不同，原因是內部依物件 identity hash 排序。語意相同，所以快取與測試都不以 bytes 判斷等價。
 - 驗收規則（Manager #9701）：轉換是否成功，以**冷跑（空快取）`failedMethods=0`** 為準。暖跑命中快取時計數一律是 0，不能拿來當證據。xyqxbpq.jar 冷跑目前為 0。
+
+## W-342 轉換效率第三輪：RemoveLocal 與 RegAssign（2026-12-01）
+
+> herdr 工單 W-342（claude-dev-2），分支 `task/W-342`，底稿 `task/W-341` `bf270785`。只動 `ios/JarRuntime/dex2class/` 與本文件；W-338 介面不變。參考 codex-dev 的 `artifacts/w340-codex-ideas.md`，以自己的剖析為準。
+
+### 改了什麼（決策都不變）
+
+1. `FastRemoveLocalFromSSA`：
+   - 從 `method.locals` 刪掉被取代的 local：原版每個都呼叫一次 `ArrayList.remove(Object)`，每次都掃整個清單；剖析時占這一步 95%。改成一次掃過，每個 key 只刪第一個出現的，結果與順序都相同。
+   - `fixReplace`：原版每次呼叫都把整張取代表排序，再反覆掃到不再變動，而且在迴圈裡被呼叫很多次；改完上一項後它占剩下的 70%。沒有環時，原版的結果就是「沿取代鏈走到底的那個 local」，改成每個 local 只走一次並記住結果。有兩個以上 local 成環時，原版結果會受掃描順序影響，所以仍跑原版迴圈（原版程式保留為 `fixReplaceStock`）。
+2. `FastIr2JRegAssignTransformer`（dex2jar 2.4.39 `Ir2JRegAssignTransformer` 複本，Apache-2.0）：
+   - 原版先在所有不同型別的暫存器之間加上「不可同格／偏好同格」的邊，分組時再全部刪掉；改成一開始就不加（三個加邊處都檢查型別），分組時就沒有東西要刪。
+   - 活躍分析的 `markUsed` 改用 `ArrayDeque`，不用 `UniqueQueue`＋`HashSet`。標記結果是同一個閉包；同一個值處理兩次只會重讀已設好的旗標。
+
+### 等價證據
+
+- xyqxbpq.jar 全部 5,540 個有程式碼的方法，在同一份複製的輸入上比對：
+  - RemoveLocal 整個步驟（IR、剩下的 locals 與順序、回傳值）5,540／5,540 相同。
+  - RegAssign（IR＋每個 local 分到的暫存器編號）5,540／5,540 相同。
+  - 比對前把 phi 運算元排序，因為原版用 `HashSet` 填運算元；不排序時，原版跑兩次就有 878 個方法不同。
+- 單元測試：
+  - `StockEquivalenceTest.removeLocalPassSameAsStock`、`regAssignSameAsStock`。
+  - `FixReplaceTest`：3,000 個隨機取代表，其中 100 個以上有環，結果與原版相同；拿掉「有環就用原版」時會失敗。
+- 故意改壞的驗證：
+  - 拿掉 locals 刪除、`markUsed` 不走 `otherParents`：樣本測試都會失敗。
+  - 加回跨型別邊：樣本測不出來（樣本裡同型別的度數沒有平手），但 xyqxbpq 比對只剩 5,306／5,540 相同，抓得到。
+- **輸出 bytes 會變**：改寫後雜湊物件的先後不同，phi 運算元順序跟著不同，結果是語意相同、bytes 不同（原版在同一 JVM 內本來就會這樣，見 W-341 節）。依規則把 `CONVERTER_VERSION` 升為 `d2j2.4.39-w342.1`；`open` 會自動刪掉同一 JAR 的舊版快取。
+
+### 量測（Mac，`-Xint`，同批次與 `bf270785` 交錯跑；機器負載 25～300，牆鐘時間不可靠，改看 CPU 時間）
+
+| 項目 | W-341 `bf270785` | **W-342** |
+| --- | --- | --- |
+| `XBPQ` 單類 CPU 時間（3 次，中位數）| 24.2 s | **14.7 s（−39%）** |
+| 其中 RemoveLocal | 9.3 s | **2.8 s（−70%）** |
+| 其中 RegAssign | 6.6 s | **4.0 s（−39%）** |
+| 其中 UnSSA | 4.7 s | 4.8 s（未改）|
+| `XBPQ` 單類配置量 | 1,213 MiB | 1,123 MiB（−7%）|
+| 閉包 323 類，冷，CPU 時間（2 次）| 19.5／17.8 s | **13.4／15.6 s（約 −22%）** |
+| 閉包配置量 | 1,436 MiB | 1,333 MiB |
+| 閉包，暖 | — | 0.29 s，不載入 dex2jar |
+| 冷跑 `failedMethods` | 0 | 0 |
+| 轉換期最低堆積 | 128～160 MB | 128～160 MB（不變；峰值來自 UnSSA 的每指令陣列）|
+
+- 三輪合計（`XBPQ` 單類 `-Xint`）：原版 dex2jar 約 74～94 s → W-342 約 15 s（不同批次、負載不同，只看量級）。
+- 剩下的成本大致平均分在 UnSSA（約 4.8 s）、RegAssign（約 4.0 s，主要是活躍分析逐指令的 frame）、RemoveLocal（約 2.8 s）與其他步驟。再往下要把 frame 換成稀疏表示，屬於演算法重寫，本單不做。
+- `Bench` 新增 `cpuMs`（執行緒 CPU 時間），機器負載高時改看這個數字。
+- 未驗證：iPhone／Zero 上的時間（W-338）。
+
+### 驗證
+
+- `test` 10/10；Ponytail 已跑：Ship。

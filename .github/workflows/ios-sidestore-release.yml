@@ -93,6 +93,22 @@ jobs:
           PYTHON_HOST: ${{ steps.host-python.outputs.python-path }}
         run: scripts/fetch_python_ios.sh --sdk iphoneos
 
+      - name: Resolve SwiftPM dependencies (with retry for GitHub 618)
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3 4 5; do
+            if xcodebuild \
+              -resolvePackageDependencies \
+              -project ios/WebHTVApp/WebHTVApp.xcodeproj \
+              -scheme WebHTVApp \
+              -derivedDataPath build/DerivedData; then
+              exit 0
+            fi
+            echo "resolvePackageDependencies failed (attempt $attempt), retrying in 15s..."
+            sleep 15
+          done
+          exit 1
+
       - name: Build unsigned device app
         run: |
           set -euo pipefail

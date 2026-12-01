@@ -260,3 +260,58 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
   - 第 7.1 節第 6 點的 C1 快取規則生效；C2 的 class 包驗證不實作。
   - 第 9.2 節冷啟動改量：①下載原 JAR、驗雜湊 ②JVM 啟動 ③裝置上轉換（第一次）④類別載入＋`init` ⑤首頁；第二次（轉換快取命中）量 ②、④、⑤。
 - **白名單暫時保留**：階段 0／1 只執行自有樣本與指定的 JAR（以原 JAR 實際 bytes 的 SHA-256 比對）。是否取消白名單，等階段 1 結果出來再問使用者。
+
+## W-339 手機端 DEX→class 轉換元件（Mac JVM 量測，2026-12-01）
+
+> herdr 工單 W-339（claude-dev-2），分支 `task/W-339`，底稿 `task/W-337` `13b12c5c`。依第 12 節使用者選的 C1（手機上轉換）。只在 Mac JVM 量測，**沒有在 Zero／iPhone 上跑過**。
+
+### 程式與介面
+
+- 位置：`ios/JarRuntime/dex2class/`，獨立 Gradle 專案（不併入 Android 建置）。建置與測試：`bash ./gradlew -p ios/JarRuntime/dex2class test runtimeJars`，輸出 `build/runtime/`（`dex2class.jar` 21 KB＋dex2jar 2.4.39／ASM 9.11.1 共 11 個 jar，合計約 1.2 MB），全部是 Java 8 位元碼，給 W-338 的 Zero classpath 用。
+- 依賴：dex2jar 用 ThexXTURBOXx 分支在 Maven Central 的 `de.femtopedia.dex2jar:dex-translator:2.4.39`（Apache-2.0，R11）；排除只供 jar→dex 用的 `d2j-external`（打包的 dx）。
+- 介面（W-338 接這兩個）：
+  - `DexClassStore.open(jar, jarSha256, cacheRoot, compatVersion)`：`jarSha256` 由 Swift 端算好傳入（白名單本來就要算；Java 在直譯器上算 SHA-256 慢），傳 null 才在 Java 算。
+  - `new DexJarClassLoader(store, parent)`：每個 JAR 一個載入器，parent-first（與 FongMi 的 DexClassLoader 一致，相容層的 `Spider`／`android.*` 優先於 JAR 自帶的同名類別）。
+
+### 效率改寫（相對「整包 dex2jar」）
+
+1. **按需逐類轉換**：類別載入器要哪個類別才轉哪個（dex2jar `DexFileReader.accept(visitor, classIdx, flags)`＋`Dex2Asm.convertClass`），沒用到的類別不轉。
+2. **依 JAR SHA 持久快取**：目錄＝`<JAR SHA-256>-<轉換器版本>-<相容層版本>`（第 7.1 節第 6 點 C1 規則），任一變動換新目錄，並刪掉同一 JAR 的舊目錄。`classes.idx` 存類別名單；每個類別存成 `<序號>.class`，前 4 bytes 是 CRC32，不符就刪掉重轉。用序號不用類別名當檔名，因為混淆 JAR 有只差大小寫的類別（`a`／`A`），在不分大小寫的檔案系統會撞名。寫檔一律先寫暫存檔再 rename，當機不會留下半個檔。
+3. **快取命中時完全不載入 dex2jar／ASM**：轉換器只在第一次未命中時建立；暖啟動用 `-verbose:class` 檢查，載入的 `com.googlecode`／`org.objectweb.asm.tree` 類別數＝0。
+4. **重寫 dex2jar 的 `RemoveLocalFromSSA.removeLoopFromPhi`**（`FastRemoveLocalFromSSA.java`，衍生自 Apache-2.0 原檔並註明出處）：原版把每個 phi 的全部祖先集合複製到每個後代直到不動點，大方法上是平方級時間與記憶體；改為只傳「沒有／唯一一個／多個」來源，結果相同，每個節點最多變兩次。另把 `simpleAssign` 的逐筆 `Iterator.remove`（每次 O(n)）改為一次 `removeIf`。
+   - 等價證據：xyqxbpq.jar 全部 2,128 個有 phi 的方法，原版與新版的替換結果逐一相同（以 locals 序號比對）；`FastRemoveLocalFromSSATest` 對自有樣本做同樣比對，故意改壞新版時測試會失敗（已實測）。
+   - 原版 dex2jar 本身輸出不固定：同一 JAR 轉兩次，990 類中有 263 類 bytes 不同（以物件 identity hash 排序造成），所以不能用 bytes 相同當等價判準。
+5. **其他**：沿用 dex2jar CLI 預設跳過除錯資訊；DEX 035 輸出 class 版本 50、只算 max stack／locals（不算 stack map frame，HotSpot 對版本 50 會退回舊驗證器）；DEX 037 以上輸出版本 52，必須算 frame，否則驗證失敗（以 min-api 26 的樣本測過）。不套 dex2jar 的 `LambadaNameSafeClassAdapter`：JVM 類別名允許 `-`，改名反而會讓按 DEX 名稱找類別失敗（樣本的 `Named$-CC` 已驗證可載入）。
+
+### 量測（Mac，arm64，JBR 17.0.14；`-Xint`＝只用直譯器，最接近 Zero，但 Zero 是 C++ 直譯器、比它慢，倍數未量）
+
+`xyqxbpq.jar`（sha256 `7b732f22…9e16`，990 類）。「閉包」＝從 `XBPQ`＋`Init` 出發，沿常數池類別參考與描述子能走到的 JAR 內類別＝**323 類，是按需載入的上界**；實際某站首頁只會載入其中一部分（R7 的基準是 178 類）。
+
+| 情境 | 轉換類數 | 時間 | 堆積峰值 | 最大 RSS |
+| --- | --- | --- | --- | --- |
+| 改寫前，閉包，`-Xint`，冷 | 323 | 70.7 s | 984 MiB | 438 MiB |
+| **改寫後，閉包，`-Xint`，冷** | 323 | **53.9 s** | 661 MiB | 501 MiB |
+| 改寫後，閉包，`-Xint -Xmx256m`，冷 | 323 | 63.0 s | 373 MiB* | 291 MiB |
+| 改寫後，閉包，`-Xmx192m`，冷 | — | OOM | — | — |
+| **改寫後，閉包，`-Xint`，暖（快取命中）** | 0 | **0.70 s**（開啟 0.29 s＋讀 323 檔 0.40 s）| 7.9 MiB | 53 MiB |
+| 改寫後，閉包，JIT，冷／暖 | 323／0 | 7.2 s／0.37 s | 1,310／9.9 MiB | 1,109／66 MiB |
+| 整包 990 類，JIT，冷（比較用）| 990 | 8.7 s | 1,172 MiB | 1,464 MiB |
+| 自有樣本（`sample.DemoSpider`），`-Xint`，冷／暖 | 7／0（共 9 類）| 0.31 s／0.09 s | 11.9／3.9 MiB | 58／47 MiB |
+
+\* 各記憶體池峰值相加，會高於 `-Xmx`。
+
+- 單一 `XBPQ` 類別（182 KB，`detailContent` 等 3 個方法各約 7,000～10,000 條指令）就占冷啟動的大部分：`-Xint`、固定 1 GB 堆積下 **原版 74.0 s → 改寫後 38.3 s**（`RemoveLocalFromSSA` 41.4 s → 9.3 s）。其餘 322 類合計約 6 s（每類約 19 ms）。
+- 記憶體：轉換 `XBPQ` 時堆積需要 192～256 MB 之間；**W-338 的 Zero 在轉換期間堆積上限至少給 256 MB**。暖啟動只要個位數 MiB。
+- 對照 R7（Yingxia，Zero，模擬器）：178 類 217 s。我們在 `-Xint` 上 323 類 53.9 s；換到 Zero 會再慢一個未知倍數，**iPhone 上 `XBPQ` 首次轉換仍可能是分鐘級**，要 W-338 實測。
+
+### 剩下的熱點與建議
+
+- 改寫後 `XBPQ` 的時間主要在 dex2jar 的 `UnSSATransformer`（活躍變數分析，每條指令一個「全部 locals」大小的陣列，`-Xint` 約 18 s）與 `Ir2JRegAssignTransformer`（約 7 s）。要再快，得重寫成稀疏／bitset 的活躍分析；改動大、驗證難（原版輸出本來就不固定），本單不做，列為後續候選。
+- 給 W-338 的接法：①Swift 算 JAR SHA-256 後傳入；②設定檔載入後就在背景執行緒呼叫 `store.classBytes("<spider 類別>")` 預先轉主類別（例如 `com.github.catvod.spider.XBPQ`），使用者點站前多半已轉好；③轉換期間堆積上限 ≥256 MB；④DEX 035 的 JAR 不需要關閉驗證器。
+
+### 驗證與未驗證
+
+- 已驗證（Mac JVM）：`test` 5/5（035／038 兩種 DEX 版本：轉換結果與 javac 編譯版逐方法輸出相同、未用到的類別沒轉、暖啟動 0 次轉換且不建立轉換器、CRC 損壞重轉、相容層版本變更換目錄並刪舊目錄；`removeLoopFromPhi` 與原版決策相同）；上表量測。
+- 未驗證：Zero 與 iPhone 上的時間與記憶體（W-338）；`XBPQ` 實際按需載入的類數（需要相容層 stub，Mac 上只能量閉包上界）；DEX 037 以上的 frame 計算在「兩個 android 型別、DEX 內找不到共同父類」時退回 `java/lang/Object`（與原版 dex2jar 相同），真實 JAR 未遇過。
+- Ponytail：已跑（W-339 diff）。採納 2 項：補 `FastRemoveLocalFromSSATest`（並以故意改壞驗證會失敗）、刪除只供比對用的 `stock` 開關與 Bench `compare` 模式；1 項不改（測試用 JDK 提供者未關閉，只在測試 JVM 內，已加註）。
+- 量測重現：`build/runtime/*.jar`＋`build/classes/java/test` 為 classpath，`java [-Xint] webhtv.dex2class.Bench closure <jar> <cacheDir> <根類別>...`（同一 cacheDir 跑第二次＝暖）；`full <jar> <cacheDir>` 轉整包；`sample <out.jar>` 產生自有樣本。xyqxbpq.jar 是第三方檔，不進 repo。

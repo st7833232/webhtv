@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 /// One site's content source, whether it is a native CMS endpoint or a ported `csp_*` spider.
 ///
@@ -61,8 +62,61 @@ public enum SourceClient: Sendable {
     }
 
     /// Resolves an episode to something `AVPlayer` can open, or nil when it cannot (`untrackedPlaybackURL`).
+    private struct ResolutionKey: Equatable, Sendable {
+        let owner: ObjectIdentifier
+        let spider: Bool
+        let siteID: String
+        let api: String
+        let type: Int
+        let playURL: String
+        let parsing: ParseSettings
+        let flag: String
+        let episode: String
+        // The YouTube task-local explicitly excludes requests during prefetch.
+        let prefetching: Bool
+        let youtubeEnabled: Bool
+    }
+
+    private static let resolutions = PlaybackResolutionPool<ResolutionKey, PlaybackTarget?>()
+    private static let resolutionLog = Logger(subsystem: "com.webhtv.ios.poc", category: "source-resolution")
+
+    private func resolutionKey(for episode: Episode, flag: String) -> ResolutionKey {
+        let owner: ObjectIdentifier
+        let site: Site
+        let spider: Bool
+        switch self {
+        case .cms(let client):
+            owner = ObjectIdentifier(client.session)
+            site = client.site
+            spider = false
+        case .spider(let session, let configured):
+            owner = ObjectIdentifier(session)
+            site = configured
+            spider = true
+        }
+        return ResolutionKey(owner: owner, spider: spider, siteID: site.id, api: site.api, type: site.type,
+                             playURL: site.playUrl, parsing: site.parsing, flag: flag, episode: episode.url,
+                             prefetching: YouTubeExtractor.prefetching, youtubeEnabled: YouTubeExtractor.isEnabled())
+    }
+
     public func playbackURL(for episode: Episode, flag: String) async throws -> PlaybackTarget? {
-        try await SiteActivity.shared.tracking(siteID) { try await untrackedPlaybackURL(for: episode, flag: flag) }
+        try Task.checkCancellation()
+        let key = resolutionKey(for: episode, flag: flag)
+        return try await Self.resolutions.resolve(key: key) {
+            let began = ContinuousClock.now
+            do {
+                let target = try await SiteActivity.shared.tracking(siteID) {
+                    try Task.checkCancellation()
+                    return try await untrackedPlaybackURL(for: episode, flag: flag)
+                }
+                try Task.checkCancellation()
+                Self.resolutionLog.notice("[source-resolve] result=\(target == nil ? "empty" : "ok", privacy: .public) ms=\(Int((ContinuousClock.now - began) / .milliseconds(1)))")
+                return target
+            } catch {
+                Self.resolutionLog.notice("[source-resolve] result=\(Task.isCancelled ? "cancelled" : "failed", privacy: .public) ms=\(Int((ContinuousClock.now - began) / .milliseconds(1)))")
+                throw error
+            }
+        }
     }
 
     private func untrackedHome(page: Int) async throws -> CMSResponse {
@@ -211,6 +265,7 @@ public enum SourceClient: Sendable {
                                subtitles: [SourceSubtitle],
                                global: (parse: Int, jx: Int, playUrl: String, flag: String),
                                settings: ParseSettings) async throws -> PlaybackTarget? {
+        try Task.checkCancellation()
         let qualities = play.values.compactMap { value in
             URL(string: value.v).map { PlaybackQuality(name: value.n ?? "", url: $0) }
         }
@@ -234,8 +289,9 @@ public enum SourceClient: Sendable {
             throw GlobalParseError.unsupported(message)
         case .run(let json, let web, let header):
             // `getUrl().v()`: the address exactly as the source wrote it, appended to each service.
-            guard let parsed = await GlobalParser.resolve(play.values[index].v, json: json, web: web, header: header)
-            else { throw GlobalParseError.unresolved((json + web).map(\.label)) }
+            let resolved = await GlobalParser.resolve(play.values[index].v, json: json, web: web, header: header)
+            try Task.checkCancellation()
+            guard let parsed = resolved else { throw GlobalParseError.unresolved((json + web).map(\.label)) }
             return PlaybackTarget(url: parsed.url, headers: parsed.headers,
                                   qualities: qualities, position: play.position, defaultIndex: index,
                                   subtitles: SourceSubtitles.merging(subtitles, sniffed: parsed.subtitles))
@@ -250,6 +306,7 @@ public enum SourceClient: Sendable {
         } else {
             sniffed = await Self.resolveMedia(chosen, headers: headers)
         }
+        try Task.checkCancellation()
         guard let sniffed else { return nil }
         let allSubtitles = SourceSubtitles.merging(subtitles, sniffed: sniffed.subtitles)
         return PlaybackTarget(url: sniffed.mediaURL, headers: headers,
@@ -279,6 +336,7 @@ public enum SourceClient: Sendable {
         guard await MediaProbe.classify(url, headers: headers) == .page else {
             return MediaSniffResult(mediaURL: url)
         }
+        guard !Task.isCancelled else { return nil }
         return await MediaSniffer.shared.sniffWithSubtitles(
             page: url, referer: headers["Referer"] ?? headers["referer"])
             ?? MediaSniffResult(mediaURL: url)

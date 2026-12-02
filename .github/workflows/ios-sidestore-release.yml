@@ -14,7 +14,7 @@ on:
       release_notes:
         description: "Release notes"
         required: false
-        default: "修復 iOS 26 以上首頁海報列遭底部分頁列截斷與多餘留白；保留切換分頁後的畫面狀態。"
+        default: ""
         type: string
   push:
     tags:
@@ -23,7 +23,7 @@ on:
     branches:
       - ios-poc
     paths:
-      - "ios/release-requests/0.1.103-104.txt"
+      - "ios/release-requests/0.1.118-119.txt"
 
 permissions:
   contents: write
@@ -49,6 +49,7 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_BUILD: ${{ inputs.build_number }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
           PROJECT=ios/WebHTVApp/WebHTVApp.xcodeproj/project.pbxproj
@@ -73,11 +74,20 @@ jobs:
           [[ "$version" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "Invalid version: $version"; exit 1; }
           [[ "$build" =~ ^[0-9]+$ ]] || { echo "Invalid build number: $build"; exit 1; }
           asset="WebHTV-${version}-${build}.ipa"
+          notes="${INPUT_NOTES:-}"
+          request="ios/release-requests/${version}-${build}.txt"
+          if [[ -z "$notes" && -f "$request" ]]; then
+            notes="$(cat "$request")"
+          fi
+          notes="${notes:-WebHTV iOS 播放與穩定性更新。}"
           {
             echo "version=$version"
             echo "build=$build"
             echo "tag=$tag"
             echo "asset=$asset"
+            echo "release_notes<<WEBHTV_RELEASE_NOTES_EOF"
+            printf '%s\n' "$notes"
+            echo "WEBHTV_RELEASE_NOTES_EOF"
           } >> "$GITHUB_OUTPUT"
 
       # IOS-POC-37: pycryptodome and lxml are cross-compiled from pinned sources, driven by a host
@@ -109,6 +119,9 @@ jobs:
           done
           exit 1
 
+      - name: Test common playback resolution
+        run: swift test --package-path ios --filter PlaybackResolutionPoolTests
+
       - name: Build unsigned device app
         run: |
           set -euo pipefail
@@ -134,7 +147,7 @@ jobs:
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD: ${{ steps.meta.outputs.build }}
           TAG: ${{ steps.meta.outputs.tag }}
-          RELEASE_NOTES: ${{ inputs.release_notes || '修復 iOS 26 以上首頁海報列遭底部分頁列截斷與多餘留白；保留切換分頁後的畫面狀態。' }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
         run: |
           set -euo pipefail
           mkdir -p package/Payload dist
@@ -162,7 +175,7 @@ jobs:
           ASSET: ${{ steps.meta.outputs.asset }}
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD: ${{ steps.meta.outputs.build }}
-          RELEASE_NOTES: ${{ inputs.release_notes || '修復 iOS 26 以上首頁海報列遭底部分頁列截斷與多餘留白；保留切換分頁後的畫面狀態。' }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
@@ -191,7 +204,7 @@ jobs:
           BUILD: ${{ steps.meta.outputs.build }}
           TAG: ${{ steps.meta.outputs.tag }}
           ASSET: ${{ steps.meta.outputs.asset }}
-          RELEASE_NOTES: ${{ inputs.release_notes || '修復 iOS 26 以上首頁海報列遭底部分頁列截斷與多餘留白；保留切換分頁後的畫面狀態。' }}
+          RELEASE_NOTES: ${{ steps.meta.outputs.release_notes }}
         run: |
           set -euo pipefail
           git fetch origin ios-poc

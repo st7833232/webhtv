@@ -30,7 +30,8 @@ permissions:
 
 concurrency:
   group: ios-sidestore-release
-  cancel-in-progress: false
+  # A new explicit release-request push supersedes an older pending build.
+  cancel-in-progress: ${{ github.event_name == 'push' && github.ref == 'refs/heads/ios-poc' }}
 
 jobs:
   release:
@@ -119,8 +120,8 @@ jobs:
           done
           exit 1
 
-      - name: Test common playback resolution
-        run: swift test --package-path ios --filter PlaybackResolutionPoolTests
+      - name: Test common playback resolution and next-episode prefetch
+        run: swift test --package-path ios --filter 'PlaybackResolutionPoolTests|NextEpisodeContentTests|PublicMP4PrefetchTests|explicitURLExpiryIsRespectedBeforeTheGeneralPrefetchAge'
 
       - name: Build unsigned device app
         run: |

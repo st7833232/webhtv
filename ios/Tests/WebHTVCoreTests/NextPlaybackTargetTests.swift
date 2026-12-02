@@ -264,3 +264,12 @@ private func resolved(_ id: PlaybackTargetIdentity, at moment: Date,
     #expect(taken != nil)
     #expect(store.miss(for: wanted, now: now) == .notRequested)
 }
+
+@Test func explicitURLExpiryIsRespectedBeforeTheGeneralPrefetchAge() {
+    let now = Date(timeIntervalSince1970: 1_900_000_000)
+    let value = resolved(identity(), at: now, address: "https://cdn.test/ep2.mp4?expires=1900000020")
+    #expect(value.isFresh(now: now.addingTimeInterval(10), maximumAge: 300))
+    #expect(!value.isFresh(now: now.addingTimeInterval(15), maximumAge: 300))
+    let millis = resolved(identity(), at: now, address: "https://cdn.test/ep2.mp4?url_expire=1900000020000")
+    #expect(!millis.isFresh(now: now.addingTimeInterval(15), maximumAge: 300))
+}

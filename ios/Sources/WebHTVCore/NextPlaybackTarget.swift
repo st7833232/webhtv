@@ -60,7 +60,15 @@ public struct NextPlaybackTarget: Sendable, Equatable {
 
     public func isFresh(now: Date = .now, maximumAge: TimeInterval) -> Bool {
         let age = now.timeIntervalSince(resolvedAt)
-        return age >= 0 && age <= maximumAge
+        guard age >= 0 && age <= maximumAge else { return false }
+        // Only recognize explicit Unix timestamp fields; an unknown format is not guessed.
+        let fields = URLComponents(url: target.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        for field in fields where ["expires", "expire", "expires_at", "url_expire"].contains(field.name.lowercased()) {
+            guard let raw = field.value, let value = Double(raw), value.isFinite, value >= 1_000_000_000 else { continue }
+            let seconds = value >= 1_000_000_000_000 ? value / 1000 : value
+            if now.timeIntervalSince1970 + 5 >= seconds { return false }
+        }
+        return true
     }
 }
 

@@ -14,6 +14,8 @@ public enum NextEpisodeContent {
     public static let byteLimit = 20 * 1024 * 1024
     public static let mediaPlaylist = "media.m3u8"
     public static let masterPlaylist = "master.m3u8"
+    public static let publicMP4 = "episode.mp4"
+    public static let publicMP4Limit = 8 * 1024 * 1024
 
     public enum Skip: Error, Equatable, Sendable {
         case notHLS
@@ -54,11 +56,49 @@ public enum NextEpisodeContent {
         return query.contains { $0.name == "type" && $0.value == "adm3u8" } ? nil : .localProxy
     }
 
+    /// Explicit, publicly published Hongguo preview files only, not a proxy or a private URL.
+    static func isPublicMP4(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host?.lowercased() == "hongguoduanju.com"
+            && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
+            && url.query == nil
+            && url.path.range(of: #"^/video/public/v1_[A-Za-z0-9_-]{8,128}/360p\.mp4$"#, options: .regularExpression) != nil
+    }
+
+    private static func publicMP4Copy(_ url: URL, headers: [String: String], into folder: URL,
+                                      using fetch: OfflineFetch) async throws -> Result {
+        guard !OfflineRequestPolicy.isCredentialed(headers) else { throw Skip.notHLS }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        for (name, value) in OfflineRequestPolicy.headers(headers, for: url, origin: url) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        let answer = try await fetch(request, publicMP4Limit)
+        try Task.checkCancellation()
+        guard answer.status == 200, !answer.truncated else { throw Skip.tooLarge }
+        let control = answer.headers["cache-control", default: ""].lowercased()
+        guard !control.contains("no-store"), !control.contains("private"),
+              answer.headers["set-cookie"] == nil,
+              answer.data.count >= 12,
+              answer.data[4..<8] == Data("ftyp".utf8),
+              let codec = MP4SampleEntry.videoFourCC(answer.data),
+              ["avc1", "avc3", "hvc1", "hev1", "av01"].contains(codec),
+              !["pssh", "encv", "enca", "sinf", "tenc", "senc"].contains(where: {
+                  answer.data.range(of: Data($0.utf8)) != nil
+              }) else { throw Skip.encryption }
+        if let length = answer.headers["content-length"], Int(length) != answer.data.count {
+            throw Skip.failed("incomplete public MP4")
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try answer.data.write(to: folder.appendingPathComponent(publicMP4), options: .atomic)
+        // Full file rather than a partial HLS window; no partial-copy end detection.
+        return Result(entry: publicMP4, segments: 1, seconds: 0, bytes: answer.data.count)
+    }
+
     /// Fetches the playlist(s) at `url` and the segments from `startSeconds` on into `folder`, and
     /// writes the rewritten playlists there. Throws a `Skip`, or `CancellationError` once cancelled.
     public static func fetch(_ url: URL, headers: [String: String], startSeconds: Double,
                              into folder: URL, using fetch: OfflineFetch) async throws -> Result {
         if let skip = eligible(url) { throw skip }
+        if isPublicMP4(url) { return try await publicMP4Copy(url, headers: headers, into: folder, using: fetch) }
         func get(_ address: URL, limit: Int) async throws -> OfflineHTTPResponse {
             try Task.checkCancellation()
             var request = URLRequest(url: address)

@@ -250,3 +250,59 @@ private func segments(_ text: String) throws -> [HLSSegment] {
     guard case .media(let media) = try HLSPlaylist.parse(text, base: URL(string: "https://cdn.example/")!) else { return [] }
     return media.segments
 }
+
+@Suite struct PublicMP4PrefetchTests {
+    @Test func onlyExplicitPublicURLsAreEligible() {
+        #expect(NextEpisodeContent.isPublicMP4(URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4")!))
+        #expect(!NextEpisodeContent.isPublicMP4(URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4?token=x")!))
+        #expect(!NextEpisodeContent.isPublicMP4(URL(string: "https://other.example/video/public/v1_abcdefgh/360p.mp4")!))
+    }
+
+    @Test func oversizedPublicFileIsNotSaved() async throws {
+        let source = Source()
+        let address = "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4"
+        source.bodies[address] = Data(repeating: 0, count: NextEpisodeContent.publicMP4Limit + 1)
+        let dir = folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        await #expect(throws: NextEpisodeContent.Skip.tooLarge) {
+            _ = try await NextEpisodeContent.fetch(URL(string: address)!, headers: [:], startSeconds: 0, into: dir, using: source.fetch)
+        }
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test func credentialedPublicRequestIsNotPrefetched() async throws {
+        let source = Source()
+        let address = "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4"
+        let dir = folder()
+        await #expect(throws: NextEpisodeContent.Skip.notHLS) {
+            _ = try await NextEpisodeContent.fetch(URL(string: address)!, headers: ["Authorization": "test"], startSeconds: 0, into: dir, using: source.fetch)
+        }
+        #expect(source.asked.isEmpty)
+    }
+
+    @Test func clearPublicMP4IsSavedAndProtectedFileIsSkipped() async throws {
+        func box(_ type: String, _ payload: Data) -> Data {
+            var size = UInt32(payload.count + 8).bigEndian
+            var result = withUnsafeBytes(of: &size) { Data($0) }
+            result.append(Data(type.utf8))
+            result.append(payload)
+            return result
+        }
+        let handler = box("hdlr", Data(repeating: 0, count: 8) + Data("vide".utf8))
+        let sample = box("stsd", Data(repeating: 0, count: 12) + Data("avc1".utf8))
+        let media = box("moov", box("trak", box("mdia", handler + box("minf", box("stbl", sample)))))
+        let clear = box("ftyp", Data("isom".utf8)) + media + box("mdat", Data([1,2,3]))
+        let address = "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4"
+        let source = Source()
+        let dir = folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        source.bodies[address] = clear
+        let result = try await NextEpisodeContent.fetch(URL(string: address)!, headers: [:], startSeconds: 0, into: dir, using: source.fetch)
+        #expect(result.entry == NextEpisodeContent.publicMP4)
+        #expect(try Data(contentsOf: dir.appendingPathComponent(result.entry)) == clear)
+        source.bodies[address] = clear + box("pssh", Data())
+        await #expect(throws: NextEpisodeContent.Skip.encryption) {
+            _ = try await NextEpisodeContent.fetch(URL(string: address)!, headers: [:], startSeconds: 0, into: dir, using: source.fetch)
+        }
+    }
+}

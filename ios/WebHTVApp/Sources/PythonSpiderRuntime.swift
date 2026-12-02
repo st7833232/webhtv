@@ -1,5 +1,6 @@
 import Foundation
 import Openhongguo
+import OSLog
 import Python
 import WebHTVCore
 
@@ -17,6 +18,7 @@ final class PythonSpiderRuntime: SpiderRuntime, @unchecked Sendable {
     /// only ever holds this string, so there is no `PyObject` lifetime to get wrong here.
     private let handle: String
     private let siteKey: String
+    private static let playbackLog = Logger(subsystem: "com.webhtv.ios.poc", category: "hongguo-playback")
 
     /// Runs every call into Python, one at a time, off Swift concurrency's cooperative pool.
     ///
@@ -84,21 +86,41 @@ final class PythonSpiderRuntime: SpiderRuntime, @unchecked Sendable {
 
     func playerContent(flag: String, id: String, vipFlags: [String]) async throws -> String {
         if let request = HongguoSDKPlayback.Request(token: id, flag: flag, siteKey: siteKey) {
+            let began = ContinuousClock.now
             do {
-                switch try await HongguoSDKPlayback.shared.resolve(request) {
+                let resolved = try await HongguoSDKPlayback.shared.resolve(request)
+                try Task.checkCancellation()
+                let sdkMs = Int((ContinuousClock.now - began) / .milliseconds(1))
+                switch resolved {
                 case .direct(let json):
+                    Self.playbackLog.notice("[hongguo] sdk direct \(sdkMs)ms")
                     return json
                 case .cenc(let token):
-                    return try await call("playerContent", [flag, token, vipFlags])
+                    Self.playbackLog.notice("[hongguo] sdk proxy \(sdkMs)ms")
+                    let bridgeStart = ContinuousClock.now
+                    let json = try await call("playerContent", [flag, token, vipFlags])
+                    try Task.checkCancellation()
+                    Self.playbackLog.notice("[hongguo] proxy bridge \(Int((ContinuousClock.now - bridgeStart) / .milliseconds(1)))ms")
+                    return json
                 }
             } catch {
+                // A superseded episode must not enqueue another slow resolver on this site's queue.
+                try Task.checkCancellation()
+                if error is CancellationError { throw error }
+                Self.playbackLog.notice("[hongguo] sdk or bridge failed after \(Int((ContinuousClock.now - began) / .milliseconds(1)))ms")
                 // Fall back to Python spider (e.g. public web 360P preview or custom proxy)
-                if let fallback = try? await call("playerContent", [flag, id, vipFlags]),
+                let fallbackStart = ContinuousClock.now
+                let fallback = try? await call("playerContent", [flag, id, vipFlags])
+                try Task.checkCancellation()
+                let fallbackMs = Int((ContinuousClock.now - fallbackStart) / .milliseconds(1))
+                if let fallback,
                    let data = fallback.data(using: .utf8),
                    let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                    let url = obj["url"] as? String, !url.isEmpty {
+                    Self.playbackLog.notice("[hongguo] python fallback ok \(fallbackMs)ms")
                     return fallback
                 }
+                Self.playbackLog.notice("[hongguo] python fallback failed \(fallbackMs)ms")
                 throw error
             }
         }

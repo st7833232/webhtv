@@ -5476,7 +5476,7 @@ private struct StorageMaintenanceView: View {
         } header: {
             Text("清除無效檔案")
         } footer: {
-            Text("只清舊版本或中斷的寫入留下的檔案。已存來源、觀看記錄、收藏、設定、所有離線下載、來源快取與網頁登入資料都會保留；刪除前會列出每一項。")
+            Text("只清舊版本或中斷的寫入留下的檔案。已存來源、觀看記錄、收藏、追更、本機加入的站、設定、所有離線下載、來源快取與網頁登入資料都會保留，不認得的檔案也一律保留；刪除前會列出每一項。")
         }
         .listRowBackground(appSurface)
     }

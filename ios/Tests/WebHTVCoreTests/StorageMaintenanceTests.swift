@@ -43,6 +43,13 @@ struct StorageMaintenanceTests {
             support.appendingPathComponent("RuntimePacks/x/state.json"),
             support.appendingPathComponent("wang-movie.json"),
             support.appendingPathComponent(SavedSource(name: "", url: Self.savedURL).cacheFileName),
+            // W-348: deleted before as 舊版本留下的檔案.
+            support.appendingPathComponent("Follows/follows.json"),
+            support.appendingPathComponent("local-sites.json"),
+            // W-348: what no list names — a later store, an older build's — is kept, file or folder.
+            support.appendingPathComponent("SomeFutureStore/data.json"),
+            support.appendingPathComponent("future-store.json"),
+            support.appendingPathComponent("old-feature.plist"),
             caches.appendingPathComponent("python-spider/site.json"),
             caches.appendingPathComponent("\(Self.bundle)/Cache.db"),
             caches.appendingPathComponent("WebKit/data"),
@@ -53,7 +60,7 @@ struct StorageMaintenanceTests {
             support.appendingPathComponent(SavedSource(name: "", url: Self.removedURL).cacheFileName),
             support.appendingPathComponent("SpiderPack-staging-1234"),
             support.appendingPathComponent(".saved-sources.json.tmp-5678"),
-            support.appendingPathComponent("old-feature.plist"),
+            support.appendingPathComponent("openhongguo"),
             caches.appendingPathComponent("python-selfcheck-cache"),
             caches.appendingPathComponent("OldImageCache"),
             tmp.appendingPathComponent("old.tmp"),
@@ -66,7 +73,7 @@ struct StorageMaintenanceTests {
         ]
         for url in kept + busy { try make(url) }
         for url in leftovers {
-            if ["SpiderPack-staging-1234", "python-selfcheck-cache", "OldImageCache", "Inbox"].contains(url.lastPathComponent) {
+            if ["SpiderPack-staging-1234", "openhongguo", "python-selfcheck-cache", "OldImageCache", "Inbox"].contains(url.lastPathComponent) {
                 try make(url.appendingPathComponent("inner"))
             } else {
                 try make(url, age: url.lastPathComponent == "old.tmp" ? 3_600 : 0)

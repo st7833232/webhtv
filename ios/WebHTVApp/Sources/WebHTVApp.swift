@@ -103,6 +103,8 @@ struct WebHTVApp: App {
         PythonSpiderSupport.makeRuntime = { script, siteKey in
             try PythonSpiderRuntime(script: script, siteKey: siteKey)
         }
+        // W-338: the JAR route; a no-op in builds without the JVM.
+        JarBoot.install()
         // IOS-POC-32 C: the Simplified → Taiwan Traditional dictionaries, parsed off the main thread.
         // A screen drawn before they arrive shows the source's text and is redrawn once they have.
         Task { await TaiwanDisplay.shared.load() }
@@ -2645,6 +2647,10 @@ private struct SettingsView: View {
     /// IOS-POC-25: Android's 智慧去廣. Mirrored here only so the switch redraws.
     @State private var adSkip = PlaybackSession.shared.adSkipEnabled
     @AppStorage(YouTubeExtractor.enabledKey) private var youtubeDirect = true
+    /// W-338: run unported JAR sites in the embedded JVM. Off by default.
+    @AppStorage(JarSpiderSupport.enabledKey) private var jarRuntime = false
+    @State private var jarCheck: String?
+    @State private var jarCheckResult = ""
     /// IOS-POC-29: the speed a new title starts at. Mirrored here only so the checkmark redraws.
     @State private var defaultSpeed = PlaybackSpeedPreference().defaultSpeed
     /// IOS-POC-32 D. Mirrored here only so the checkmark redraws.
@@ -2725,6 +2731,21 @@ private struct SettingsView: View {
             } footer: {
                 Text("YouTube 影片網址改用 App 的播放器直接播放。只在點播時向 YouTube 取得串流；遇到驗證、年齡或會員限制會停止並提示。YouTube 影片不提供下載。")
             }
+
+            #if WEBHTV_JVM
+            // W-338 (試驗階段 0): only builds packaged with the JVM show this switch.
+            Section {
+                Toggle("執行原版 JAR 爬蟲（試驗）", isOn: $jarRuntime)
+                Button(jarCheck == nil ? "Java 執行環境自我檢查" : "檢查中…") {
+                    jarCheck = ""
+                    Task { jarCheckResult = await JarBoot.selfCheck(); jarCheck = nil }
+                }
+                .disabled(jarCheck != nil)
+                if !jarCheckResult.isEmpty { Text(jarCheckResult).font(.footnote) }
+            } footer: {
+                Text("尚未改寫成 JS／PY 的 JAR 站台，改在 App 內的 Java 執行環境執行原版 JAR。只執行白名單上的 JAR；第一次開站要等候轉換。重新載入設定後生效。")
+            }
+            #endif
 
             // IOS-POC-31: one row that opens the list, not 67 rows on the settings page. Not a menu:
             // a menu cannot open scrolled to the source in use (the home screen's picker found that).

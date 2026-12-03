@@ -1,0 +1,16 @@
+{
+ "list": [
+  {
+   "vod_id": "101",
+   "vod_name": "樣本電影一",
+   "vod_pic": "",
+   "vod_remarks": "電影"
+  },
+  {
+   "vod_id": "201",
+   "vod_name": "樣本劇集一",
+   "vod_pic": "",
+   "vod_remarks": "劇集"
+  }
+ ]
+}

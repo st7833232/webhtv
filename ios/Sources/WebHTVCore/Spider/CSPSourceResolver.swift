@@ -45,7 +45,10 @@ public struct CSPSourceResolver: Sendable {
         if registry.canDrive(site.api) { return true }
         // A mapping whose JAR is already known to have changed is as good as none: the site goes
         // back to "not ported" until the analysis is run again.
-        guard let mapping = registry.mapping(for: site, in: source) else { return false }
+        guard let mapping = registry.mapping(for: site, in: source) else {
+            // W-338: last in line, behind every JS/PY port and mapping, and only with the switch on.
+            return JarSpiderSupport.isAvailable(defaults: defaults) && JarSpiderSupport.mayList(site, source: source, defaults: defaults)
+        }
         return URL(string: mapping.jar).flatMap(jars.known).map { Self.same($0, mapping.jarSha256) } ?? true
     }
 
@@ -59,6 +62,9 @@ public struct CSPSourceResolver: Sendable {
         if !registry.canDrive(api), let mapping = registry.mapping(for: site, in: source) {
             try await verifyJar(of: mapping)
             api = "csp_" + mapping.adapter
+        } else if !registry.canDrive(api), JarSpiderSupport.isAvailable(defaults: defaults),
+                  let transport = JarSpiderSupport.transport {
+            return try await jarSession(for: site, transport: transport)
         }
         // Still this site's own key, `ext` and a fresh cookie jar: a mapping changes which script
         // runs, never whose storage, session or configuration it runs with.
@@ -148,6 +154,17 @@ public struct CSPSourceResolver: Sendable {
     /// A Python site's script **is** the spider, so there is no engine to fetch first — one
     /// same-origin download and the interpreter has everything. `extend` travels exactly as it does
     /// for every other spider, so a script reading its host out of `ext` needs no special case.
+    private func jarSession(for site: Site, transport: @escaping JarSpiderSupport.Transport) async throws -> SpiderSession {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("jar-runtime", isDirectory: true)
+        let (jar, sha) = try await JarSpiderSupport.fetchJar(for: site, source: source,
+                                                             cache: caches.appendingPathComponent("jars"),
+                                                             session: session, defaults: defaults)
+        let runtime = JarSpiderRuntime(transport: transport, siteKey: site.key, jar: jar, sha256: sha,
+                                       className: site.api, root: caches.appendingPathComponent("data"))
+        return SpiderSession(site: site, runtime: runtime, extend: resolvedExtend(for: site))
+    }
+
     private func pythonSession(for site: Site) async throws -> SpiderSession {
         let script = try await PythonSpiderSource.script(for: site, source: source, session: session)
         let runtime = try PythonSpiderSupport.runtime(script: script, siteKey: site.key)

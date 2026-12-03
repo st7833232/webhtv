@@ -353,7 +353,7 @@ module.exports = {
 
 // The web side: Android's `parse.html` — several services in one page of iframes — as a `data:` page.
 
-@MainActor @Test func severalWebServicesShareOnePageAndTheFirstStreamWins() async throws {
+@MainActor @Test(.oneWebViewAtATime) func severalWebServicesShareOnePageAndTheFirstStreamWins() async throws {
     func page(_ body: String) -> String {
         "data:text/html;charset=utf-8;base64," + Data("<html><body>\(body)</body></html>".utf8).base64EncodedString()
     }
@@ -368,7 +368,7 @@ module.exports = {
 /// timeout. The timeout is two minutes and the bound 30 s, counted from the cancel: in a full parallel run the
 /// WebView tests keep the main actor busy and a prompt end still reports 6–7 s, which a 5 s bound could not
 /// tell from a failure; a sniff that ignores the cancel runs on to the two minutes.
-@MainActor @Test func aSniffEndsWhenItsCallerGivesUp() async throws {
+@MainActor @Test(.oneWebViewAtATime) func aSniffEndsWhenItsCallerGivesUp() async throws {
     let sniffer = MediaSniffer()
     let quiet = try #require(URL(string: "data:text/html;charset=utf-8;base64," + Data("<p>quiet</p>".utf8).base64EncodedString()))
     let clock = ContinuousClock()
@@ -380,7 +380,7 @@ module.exports = {
     #expect(clock.now - cancelled < .seconds(30), "the sniff must end when its caller gives up, not at its timeout")
 }
 
-@MainActor @Test func aWebServicesPageIsOpenedWithItsUserAgent() async throws {
+@MainActor @Test(.oneWebViewAtATime) func aWebServicesPageIsOpenedWithItsUserAgent() async throws {
     let html = "<script>fetch('https://cdn.invalid/' + encodeURIComponent(navigator.userAgent) + '/index.m3u8').catch(function(){});</script>"
     let page = try #require(URL(string: "data:text/html;charset=utf-8;base64," + Data(html.utf8).base64EncodedString()))
     let found = await MediaSniffer().sniffWithSubtitles(page: page, headers: ["user-agent": "ParseUA/1"], timeout: .seconds(6))

@@ -350,7 +350,7 @@ private func url(_ value: String) -> URL { URL(string: value)! }
 /// The page requests nothing by itself. If a stream comes back, the only thing that can have asked
 /// for it is the rule's `script` — running on the sniffer's own web view.
 @MainActor
-@Test func theRulesScriptRunsOnTheSnifferWebViewAndItsStreamIsCaught() async throws {
+@Test(.oneWebViewAtATime) func theRulesScriptRunsOnTheSnifferWebViewAndItsStreamIsCaught() async throws {
     let server = try ScriptedPage()
     defer { server.stop() }
 
@@ -366,7 +366,7 @@ private func url(_ value: String) -> URL { URL(string: value)! }
 }
 
 @MainActor
-@Test func aPageWhoseHostNoRuleNamesGetsNoScriptAtAll() async throws {
+@Test(.oneWebViewAtATime) func aPageWhoseHostNoRuleNamesGetsNoScriptAtAll() async throws {
     let server = try ScriptedPage()
     defer { server.stop() }
 
@@ -384,7 +384,7 @@ private func url(_ value: String) -> URL { URL(string: value)! }
 }
 
 @MainActor
-@Test func aSnifferWithNoRulesBehavesExactlyAsItDidBeforeThisStage() async throws {
+@Test(.oneWebViewAtATime) func aSnifferWithNoRulesBehavesExactlyAsItDidBeforeThisStage() async throws {
     let server = try ScriptedPage()
     defer { server.stop() }
 

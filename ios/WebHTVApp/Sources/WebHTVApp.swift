@@ -2758,6 +2758,10 @@ private struct SettingsView: View {
                      + "來源清單的圓點依平常瀏覽、搜尋、詳情與播放的結果標示：綠色正常、黃色不確定、紅色常失敗，沒用過的站沒有圓點。開啟排序時較健康的來源排在前面；在「站點順序與搜尋」拖曳過的站固定排在最前，其餘才依健康或設定檔順序。開啟「略過一直失敗的站」時，全站台搜尋會暫時略過最近連續搜尋失敗 3 次以上的站，一週後或手動重試時再問。記錄只存在這支手機，也取決於當時的網路。")
             }
 
+            // W-349: saved and configuration sources right after 內容來源 (user 2026-12-03).
+            savedSection
+            sourceSection
+
             // IOS-POC-25: Android's 智慧去廣 (`Setting.isAdblock()`), on by default.
             Section {
                 Toggle("智慧去廣", isOn: $adSkip)
@@ -2859,8 +2863,6 @@ private struct SettingsView: View {
                 }
             }
 
-            savedSection
-            sourceSection
             spiderToolSection
             }
             .listRowBackground(appSurface)

@@ -512,7 +512,7 @@ codex-dev 在對話中只列了兩個方案（#9596、#9603）：
 - 所有時間都是 Mac `-Xint` 或 Simulator；Zero 與 iPhone 的實際倍數、預轉一個大 JAR 在 iPhone 上要多久、轉換期間的 footprint 與發熱，都要 W-338 真機量測。
 - 預轉的電量影響沒有量化；以上條件是保守的預設。
 
-## 13. 試驗階段 0 結果（W-338，2026-12-01）
+## W-338 試驗階段 0 結果（2026-12-01）
 
 - 實作：`task/W-338` `d6e6e488`；詳細紀錄在 `docs/W-338-ios-jar-runtime-stage0.md`。DEX→class 轉換由 W-339／W-340（`task/W-340` `7d6ac2fe`）提供。
 - **Simulator 已驗證**（iPhone 17e、iOS 27）：自有樣本 DEX JAR 在手機端轉換後，由 OpenJDK Zero（無 JIT）執行。

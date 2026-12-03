@@ -2660,16 +2660,58 @@ private struct SettingsView: View {
     @State private var offlineAutoDelete = OfflineDownloadPreferences().autoDeleteAfterWatching
     @State private var offlineCellular = OfflineDownloadPreferences().allowsCellular
     @State private var offlineHighFrameRate = OfflineDownloadPreferences().prefersHighFrameRate
+    /// W-352: the viewer's order of the sections; 調整順序 writes it back.
+    @State private var sectionOrder = SettingsSectionOrder().sections
 
     var body: some View {
         List {
             Group {
+            ForEach(sectionOrder, id: \.self) { settingsSection($0) }
+            }
+            .listRowBackground(appSurface)
+        }
+        .alert("重新命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            TextField("名稱", text: $renameText)
+            Button("儲存") {
+                if let entry = renaming { onRename(entry, renameText) }
+                renaming = nil
+            }
+            Button("取消", role: .cancel) { renaming = nil }
+        }
+        .alert("重新命名多倉", isPresented: Binding(get: { renamingDepot != nil }, set: { if !$0 { renamingDepot = nil } })) {
+            TextField("名稱", text: $renameText)
+            Button("儲存") {
+                if let depot = renamingDepot { onRenameDepot(depot.id, renameText) }
+                renamingDepot = nil
+            }
+            Button("取消", role: .cancel) { renamingDepot = nil }
+        }
+        .scrollContentBackground(.hidden)
+        .appWallpaper()
+        .listStyle(.insetGrouped)
+        .modifier(CompatListSectionSpacing())
+        .navigationTitle("設定")
+        .navigationBarTitleDisplayMode(.large)
+        .appNavigationBar()
+        // W-352: in the bar, not a section, so a viewer who never reorders sees the page unchanged.
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                NavigationLink("調整順序") { SettingsOrderView(order: $sectionOrder) }
+            }
+        }
+    }
+
+    /// W-352: one section of the page, in the order the viewer chose (`SettingsSectionOrder`).
+    @ViewBuilder private func settingsSection(_ section: SettingsSection) -> some View {
+        switch section {
+        case .appearance:
             Section("外觀") {
                 Picker("主題", selection: $appearance) {
                     ForEach(AppAppearance.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
             }
+        case .player:
             // IOS-POC-17. Where a new playback starts; the player's own bar can switch one session
             // without touching this.
             //
@@ -2691,6 +2733,7 @@ private struct SettingsView: View {
                 Text("預設播放器")
             }
 
+        case .speed:
             // IOS-POC-29. Read by the next title opened; a playing one keeps its speed.
             // IOS-POC-31: one row with a pop-up menu, as the engine above.
             Section {
@@ -2717,6 +2760,7 @@ private struct SettingsView: View {
                 Text("開新的影片時使用。同一部片換集沿用播放中調整的速度；播放中調整不會改變這裡的設定。2.5×、3× 在原生播放器不支援的影片上會改用 MPV。")
             }
 
+        case .contentSource:
             // W-347: content sources right below the default speed (user 2026-12-03).
             Section {
                 NavigationLink {
@@ -2758,10 +2802,12 @@ private struct SettingsView: View {
                      + "來源清單的圓點依平常瀏覽、搜尋、詳情與播放的結果標示：綠色正常、黃色不確定、紅色常失敗，沒用過的站沒有圓點。開啟排序時較健康的來源排在前面；在「站點順序與搜尋」拖曳過的站固定排在最前，其餘才依健康或設定檔順序。開啟「略過一直失敗的站」時，全站台搜尋會暫時略過最近連續搜尋失敗 3 次以上的站，一週後或手動重試時再問。記錄只存在這支手機，也取決於當時的網路。")
             }
 
-            // W-349: saved and configuration sources right after 內容來源 (user 2026-12-03).
+        case .savedSources:
             savedSection
+        case .configSource:
             sourceSection
 
+        case .adSkip:
             // IOS-POC-25: Android's 智慧去廣 (`Setting.isAdblock()`), on by default.
             Section {
                 Toggle("智慧去廣", isOn: $adSkip)
@@ -2770,6 +2816,7 @@ private struct SettingsView: View {
                 Text("HLS 點播影片偵測到插入的廣告片段時自動跳過。判斷不確定時照常播放。")
             }
 
+        case .youtube:
             // W-212: YouTube addresses play from YouTube's own stream, as on FongMi; off goes back to sniffing.
             Section {
                 Toggle("YouTube 直接播放", isOn: $youtubeDirect)
@@ -2777,6 +2824,7 @@ private struct SettingsView: View {
                 Text("YouTube 影片網址改用 App 的播放器直接播放。只在點播時向 YouTube 取得串流；遇到驗證、年齡或會員限制會停止並提示。YouTube 影片不提供下載。")
             }
 
+        case .jarRuntime:
             #if WEBHTV_JVM
             // W-338 (試驗階段 0): only builds packaged with the JVM show this switch.
             Section {
@@ -2790,8 +2838,11 @@ private struct SettingsView: View {
             } footer: {
                 Text("尚未改寫成 JS／PY 的 JAR 站台，改在 App 內的 Java 執行環境執行原版 JAR。只執行白名單上的 JAR；第一次開站要等候轉換。重新載入設定後生效。")
             }
+            #else
+            EmptyView()
             #endif
 
+        case .translation:
             // IOS-POC-31: one row that opens the list, not 67 rows on the settings page. Not a menu:
             // a menu cannot open scrolled to the source in use (the home screen's picker found that).
             // IOS-POC-32 D: Apple's on-device Translation, which in-app needs iOS 18.
@@ -2816,6 +2867,7 @@ private struct SettingsView: View {
                 }
             }
 
+        case .offline:
             // IOS-POC-47
             Section {
                 Picker("預設畫質", selection: Binding(
@@ -2848,48 +2900,27 @@ private struct SettingsView: View {
                 Text("離線畫質最高 1080p。「智慧 1080p」優先 HEVC、SDR 與合理的低位元率；「最省空間」最高 720p。看完後自動刪除只在真正播放到結尾（或片尾自動跳下一集）後才刪除，拖到片尾不算；關閉後所有下載都不會自動刪除，開啟時依每集下載時的選擇。行動網路設定立即套用到所有未完成的下載；高幀率設定套用到之後開始的下載。")
             }
 
+        case .storage:
             // IOS-POC-45C
             storageSection
 
+        case .subtitles:
             Section {
                 NavigationLink("線上字幕來源") { SubtitleSourceSettingsView() }
             } footer: {
                 Text("OpenSubtitles 與射手網需要你自己申請的 API key／token，只存在這支手機的鑰匙圈。")
             }
 
+        case .developer:
             if let site = sites.first(where: { $0.id == selectedSiteID }) ?? sites.first {
                 Section("開發者") {
                     NavigationLink("WebHome 橋接驗證") { WebHomeView(site: site, sites: sites, source: source) }
                 }
             }
 
+        case .spiderTool:
             spiderToolSection
-            }
-            .listRowBackground(appSurface)
         }
-        .alert("重新命名", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("名稱", text: $renameText)
-            Button("儲存") {
-                if let entry = renaming { onRename(entry, renameText) }
-                renaming = nil
-            }
-            Button("取消", role: .cancel) { renaming = nil }
-        }
-        .alert("重新命名多倉", isPresented: Binding(get: { renamingDepot != nil }, set: { if !$0 { renamingDepot = nil } })) {
-            TextField("名稱", text: $renameText)
-            Button("儲存") {
-                if let depot = renamingDepot { onRenameDepot(depot.id, renameText) }
-                renamingDepot = nil
-            }
-            Button("取消", role: .cancel) { renamingDepot = nil }
-        }
-        .scrollContentBackground(.hidden)
-        .appWallpaper()
-        .listStyle(.insetGrouped)
-        .modifier(CompatListSectionSpacing())
-        .navigationTitle("設定")
-        .navigationBarTitleDisplayMode(.large)
-        .appNavigationBar()
     }
 }
 
@@ -3041,6 +3072,83 @@ private extension SettingsView {
     var updatedLabel: String {
         guard let updatedAt else { return "尚未記錄" }
         return updatedAt.formatted(date: .abbreviated, time: .shortened)
+    }
+}
+
+/// W-352: the settings page's sections, dragged into the viewer's order.
+private struct SettingsOrderView: View {
+    @Binding var order: [SettingsSection]
+
+    /// Sections this build or iOS never shows are left out; `merge` puts them back at their default place.
+    private var shown: [SettingsSection] { order.filter(\.isAvailable) }
+
+    var body: some View {
+        List {
+            Group {
+            Section {
+                ForEach(shown, id: \.self) { Text($0.title) }
+                    .onMove { from, to in
+                        var moved = shown
+                        moved.move(fromOffsets: from, toOffset: to)
+                        order = SettingsSection.merge(moved.map(\.rawValue))
+                        SettingsSectionOrder().set(order)
+                    }
+            } footer: {
+                Text("按住右側的把手上下拖曳，設定頁立即照新的順序顯示。「已存來源」「開發者」只有在有內容時才會出現在設定頁。")
+            }
+            Section {
+                Button("恢復預設順序") {
+                    SettingsSectionOrder().reset()
+                    order = SettingsSectionOrder().sections
+                }
+                .disabled(order == SettingsSection.allCases)
+            }
+            }
+            .listRowBackground(appSurface)
+        }
+        .environment(\.editMode, .constant(.active))
+        .scrollContentBackground(.hidden)
+        .appWallpaper()
+        .listStyle(.insetGrouped)
+        .navigationTitle("調整順序")
+        .navigationBarTitleDisplayMode(.inline)
+        .appNavigationBar()
+    }
+}
+
+private extension SettingsSection {
+    var title: String {
+        switch self {
+        case .appearance: "外觀"
+        case .player: "預設播放器"
+        case .speed: "預設播放速度"
+        case .contentSource: "內容來源"
+        case .savedSources: "已存來源"
+        case .configSource: "設定來源"
+        case .adSkip: "智慧去廣"
+        case .youtube: "YouTube 直接播放"
+        case .jarRuntime: "原版 JAR 爬蟲（試驗）"
+        case .translation: "日文翻譯"
+        case .offline: "離線下載"
+        case .storage: "儲存空間"
+        case .subtitles: "線上字幕來源"
+        case .developer: "開發者"
+        case .spiderTool: "爬蟲工具"
+        }
+    }
+
+    var isAvailable: Bool {
+        switch self {
+        case .jarRuntime:
+            #if WEBHTV_JVM
+            true
+            #else
+            false
+            #endif
+        case .translation:
+            if #available(iOS 18.0, *) { true } else { false }
+        default: true
+        }
     }
 }
 

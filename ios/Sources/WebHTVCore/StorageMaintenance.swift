@@ -62,9 +62,14 @@ public enum StorageMaintenance {
     /// favourites, offline downloads, the site health record, the spider pack, the official spider pack's
     /// generations (IOS-POC-61), the imported configuration, live TV's last channels and favourites (IOS-POC-59).
     /// Remote sources' cached configurations are kept by name (`keepConfigFiles`).
+    /// W-348: the follows (W-313) and the locally added sites (W-277) were missing, and 清除無效檔案 deleted them.
     static let supportKeep: Set<String> = ["saved-sources.json", "WatchHistory", "Favorites", "OfflineMedia",
                                            "site-health.json", "SpiderPack", "RuntimePacks", "wang-movie.json",
-                                           "LiveTV"]
+                                           "LiveTV", "Follows", "local-sites.json"]
+    /// W-348: Application Support entries known to be an older build's and nothing else's. Anything
+    /// in Application Support this list does not name is kept: a store a later change forgets to add
+    /// above costs some disk, never the viewer's data.
+    static let supportLeftovers: Set<String> = ["openhongguo"]
     /// Caches entries kept: the spider caches (rebuildable, kept by the viewer's choice), the
     /// system's own folders, WebKit's.
     static let cachesKeep: Set<String> = ["python-spider", "WebKit", "Snapshots"]
@@ -105,7 +110,7 @@ public enum StorageMaintenance {
                 add(url, .interruptedWrite)
             } else if isConfigCacheName(name) {
                 add(url, .removedSourceCache)
-            } else {
+            } else if supportLeftovers.contains(name) {
                 add(url, .unknown)
             }
         }
@@ -160,13 +165,15 @@ public enum StorageMaintenance {
         return freed
     }
 
-    /// `SavedSource.cacheFileName`: base64url of the address, then `.json`.
+    /// `SavedSource.cacheFileName`: base64url of an http(s) address, then `.json`. W-348: the stem must
+    /// decode to one, so a store's own `name.json` is never taken for a removed source's cache.
     static func isConfigCacheName(_ name: String) -> Bool {
         guard name.hasSuffix(".json") else { return false }
-        let stem = name.dropLast(".json".count)
-        guard stem.count >= 8 else { return false }
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
-        return stem.unicodeScalars.allSatisfy { allowed.contains($0) }
+        var stem = name.dropLast(".json".count).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        stem += String(repeating: "=", count: (4 - stem.count % 4) % 4)
+        guard let data = Data(base64Encoded: stem), let text = String(data: data, encoding: .utf8),
+              let url = URL(string: text) else { return false }
+        return url.scheme == "http" || url.scheme == "https"
     }
 
     private static func entries(of folder: URL, includingHidden: Bool = false,

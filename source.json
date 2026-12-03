@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.123",
+          "date": "2026-12-03",
+          "localizedDescription": "設定：\n- 設定頁各區塊可自訂順序：點右上角「調整順序」拖曳排列，也可「恢復預設順序」。\n\n播放：\n- 修正快速切換影片時，偶爾同時找兩個播放網址、沒有以最後點的那部為準的問題。\n\n儲存空間：\n- 用詞統一為「追更清單」。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.123-b124/WebHTV-0.1.123-124.ipa",
+          "size": 51174968,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.122",
           "date": "2026-12-03",
           "localizedDescription": "儲存空間：\n- 「初始化 WebHTV」的說明與確認視窗補上會一併刪除追更清單與本機加入的站，避免誤刪。\n",

@@ -297,6 +297,10 @@ public actor WatchHistoryStore {
 
     private let file: URL
     private var cache: [WatchHistory]?
+    /// W-350: when each key was taken off each configuration's list, so a write from a playback that
+    /// was already open then cannot put it back. Memory only: such a write can only come from this
+    /// process (the player keeps a closed item loaded, and backgrounding saves its position again).
+    private var removed = [String: [String: Date]]()
 
     public init(directory: URL? = nil) {
         let base = directory ?? Self.defaultDirectory()
@@ -366,8 +370,13 @@ public actor WatchHistoryStore {
     /// A record with no position is dropped rather than stored, which is `History.canSave()`: the
     /// app calls this the moment playback opens, before any position exists, and a title nobody
     /// actually watched should not appear in the list.
-    public func save(_ record: WatchHistory, now: Date = .now) {
+    ///
+    /// W-350: `openedAt` is when the playback writing this record was opened. A record the viewer
+    /// removed after that moment stays removed: only a playback opened after the removal writes it
+    /// again. A save with no `openedAt` is not tied to a playback and is written as before.
+    public func save(_ record: WatchHistory, openedAt: Date? = nil, now: Date = .now) {
         guard record.canSave else { return }
+        if let openedAt, let removedAt = removalTime(of: record), openedAt <= removedAt { return }
         var updated = record
         updated.createTime = now.timeIntervalSince1970 * 1000
         var all = loaded().filter { $0.key != record.key }
@@ -379,11 +388,13 @@ public actor WatchHistoryStore {
     /// owns is deleted; one from before sources were separable, which every list shows, is only
     /// hidden from this one; and one another configuration owns — the list can be a moment behind
     /// a save made from Picture in Picture — is left alone, as `clear(for:)` leaves it.
-    public func remove(key: String, for sourceID: String) {
+    public func remove(key: String, for sourceID: String, now: Date = .now) {
         store(loaded().compactMap { (record: WatchHistory) -> WatchHistory? in
             guard record.key == key else { return record }
-            if record.sourceID == sourceID { return nil }
-            return record.sourceID == nil ? Self.hiding(record, from: sourceID) : record
+            if record.sourceID == sourceID { noteRemoved(key, from: sourceID, at: now); return nil }
+            guard record.sourceID == nil else { return record }
+            noteRemoved(key, from: sourceID, at: now)
+            return Self.hiding(record, from: sourceID)
         })
     }
 
@@ -394,11 +405,25 @@ public actor WatchHistoryStore {
     /// The records this configuration owns are deleted. A record with no `sourceID` predates
     /// IOS-POC-10E and is listed under every configuration, so deleting it would take it off every
     /// other list too; it is hidden from this one instead.
-    public func clear(for sourceID: String) {
+    public func clear(for sourceID: String, now: Date = .now) {
         store(loaded().compactMap { (record: WatchHistory) -> WatchHistory? in
-            if record.sourceID == sourceID { return nil }
-            return record.sourceID == nil ? Self.hiding(record, from: sourceID) : record
+            if record.sourceID == sourceID { noteRemoved(record.key, from: sourceID, at: now); return nil }
+            guard record.sourceID == nil else { return record }
+            noteRemoved(record.key, from: sourceID, at: now)
+            return Self.hiding(record, from: sourceID)
         })
+    }
+
+    private func noteRemoved(_ key: String, from sourceID: String, at time: Date) {
+        removed[key, default: [:]][sourceID] = time
+    }
+
+    /// When this record was last removed from the list it would be saved under: its own
+    /// configuration's, or any list's for a record with no `sourceID`, which every list shows.
+    private func removalTime(of record: WatchHistory) -> Date? {
+        guard let bySource = removed[record.key] else { return nil }
+        if let owner = record.sourceID { return bySource[owner] }
+        return bySource.values.max()
     }
 
     private func prune(_ records: [WatchHistory], now: Date) -> [WatchHistory] {

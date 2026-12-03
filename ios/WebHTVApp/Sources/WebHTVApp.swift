@@ -6818,6 +6818,10 @@ struct EpisodeSteps: Equatable {
     /// is already set to. The setter stays private: `setOpening`/`setEnding` below are the only ways
     /// in, because they clamp and persist.
     private(set) var record: WatchHistory?
+    /// W-350: when the titled playback `record` belongs to was opened. Saves carry it, so a row the
+    /// viewer deletes afterwards is not written back by this playback (the sampler, a background
+    /// save of the closed-but-loaded item, PiP); opening the title again starts a new one.
+    private var recordOpenedAt = Date.distantPast
     /// Where to resume to, consumed by the next `load`. Resolved before playback starts so the item
     /// is never created twice or seeked after it is already running.
     private var resumeTo: Double?
@@ -7425,6 +7429,7 @@ struct EpisodeSteps: Equatable {
         self.title = title
         self.artwork = artwork
         record = history
+        recordOpenedAt = Date()
         guard let history else {
             resumeTo = nil
             start(at: 0)
@@ -7638,7 +7643,7 @@ struct EpisodeSteps: Equatable {
                                             started: startupMilliseconds != nil) else { return }
         self.record = record
         if record.isNearEnding { measuredNearEnd = true }
-        await WatchHistoryStore.shared.save(record)
+        await WatchHistoryStore.shared.save(record, openedAt: recordOpenedAt)
         // W-313 (2b): playing a followed title's new episode settles it and the older new ones.
         await followCenter.played(record)
     }

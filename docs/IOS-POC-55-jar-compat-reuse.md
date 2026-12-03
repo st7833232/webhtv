@@ -176,3 +176,44 @@ python3 scripts/test_spider_compat.py
 - 2026-10-06 11:30：研究與設計完成，開始實作。
 - 2026-10-06 11:45：實作、驗證、Ponytail 完成；真實設定 0 個新對應；發布另行處理。
 - 2026-10-06 12:05：App 端隨 `0.1.69 (70)` 發布；相容包未發布。
+
+## 9. W-359：電腦端重新驗證（2026-12-03）
+
+- 使用者核准電腦端重新驗證、保留 App 的整包 SHA-256，沿用現有 adapter 與站台 `ext`。實作底稿 `62bc8b61cf08d4907137f696d952db3c478c7bba`。變更只在分析、產包和測試工具；原版 JAR 執行由 W-358 處理。
+- 方案比較：原流程遇到反編譯輸出形狀不同就停在 `pending`。只用 `overlap` 門檻會把協定變更混入候選。裝置端分析 DEX 會新增解壓、解析與依賴追蹤成本。採電腦端保守正規化與重新驗證，讓已分析的新 JAR 版本沿用相同 manifest 欄位。相容包更新前，App 仍會暫停舊對應。
+- 依據：`CSPSourceResolver.verifyJar` 驗實際封存檔 SHA-256，`SpiderRegistry.mapping` 同時限制設定、站 key、類別、JAR URL，`SpiderPackStore.assemble` 驗 adapter 內容。`compare` 的字串集合與 `overlap` 的成員比率只是診斷資料。離線對照中，首頁請求的數值改動仍達 95% overlap。Java SE 25《JLS》[§15.8.5](https://docs.oracle.com/javase/specs/jls/se25/html/jls-15.html#jls-15.8.5)（2026-12-03，一手規格）確認括號內只有同一字面值時，回傳型別和值不變。僅移除這類完整回傳敘述的冗餘括號，避免更動呼叫引數、運算結合或方言。沿用目前 JADX 和 Type-2 工具，不升級依賴或新增 iOS 解析器。比較的實際呼叫鏈與限制見 §4、§7.5。
+- 驗收：舊基準維持原樣。具備追加證據的基準才可採新規則，初始化與繼承方法也須確認。含原生／動態載入或反編譯不完整者留待分析。無唯一候選、協定變動、golden 未執行、逾時、失敗或空結果時不產生新對應。家族延用 `ext`，不新增跨方言覆寫。
+- 回復：revert W-359 的本機提交。既有 schema 與 App 驗證不變；重跑工具即復原舊候選規則。此任務未核准推送或發布。
+
+### 9.1 使用方式與證據
+
+1. 需要增加語法差異的比較證據時，以釘選的原始 JAR 跑 `baseline --jars <DIR> --adapter <名稱> --out <本機基準>`。`--adapter` 可重複指定並保留輸出檔中的其他基準。原版不符釘選 SHA-256 時停止。新版證據欄位選用，舊基準仍可做原有精確比對。
+2. 對日常使用的設定 URL 跑 `compat --config <URL> --runtime --previous-mappings <舊 mappings.json 或 manifest.json>`。若使用另存的基準，再加 `--baselines <本機基準>`。每次以新取得的 JAR 和該站 `ext` 驗證。新候選轉向不同 adapter 時暫留 `pending`，避免無聲換協定。重新驗證成功時在 evidence 保留前一版 JAR 雜湊；產生的新對應只允許本次驗過的 JAR 雜湊。固定 commit URL 的報告只對該 URL，發布前須在實際設定 URL 驗證。
+3. `--runtime` 使用現有 Swift golden。首頁、分類、詳情、HTTP(S) 播放地址與可搜尋站的非空搜尋都需有紀錄，程序成功才可輸出。同一 scope 的其他站未通過時也會暫停。evidence 記錄判定方式、基準與候選指紋、適用時附新版完整 SHA-256 證據，以及測試階段結果。播放 URL 和回應內容不寫進對應。
+4. 用 `spider_pack.py build --mappings <新 mappings.json>` 與 `verify` 檢查。產包拒絕同一設定、站、類別和 JAR URL 有衝突的對應，避免 App 取第一筆時發生歧義。
+
+原有精確比對維持既有正規化與 3 層 helper 深度。新增規則另外比對以完整 SHA-256 紀錄的有序原始碼 token，包含 `Init`、父類別及透過可見名稱遞迴找到的相關類別。相關類別有同名時一併納入，偏向保留待分析。僅在目標的類別宣告允許改名，保留其餘識別字、所有字面值、匯入與欄位初始化順序。這仍依賴 JADX 的輸出，沒有任意 DEX 等價保證。若原始 JAR 含原生檔，或檢查到反射、動態載入或反編譯警告，不產補充證據。原有名稱綁定照舊。家族沿用各自的配置契約，`AppGet` 使用既有 `ext`，`AppYsV2` 仍只驗 `.vod`，`Jys` 保留既有 `Jpys` 對應，`XBPQ`／`XYQHiker` 使用現有規則。
+
+### 9.2 固定設定掃描
+
+2026-12-03 掃描 `st7833232/recha` main 的固定 commit `67b57d8abd184a172c85328e6cfc1761a6089872`，`wang-movie.json` 的 35 站分成 21 組類別與 JAR，4 支原 JAR 均成功取到。35 站全為現有名稱綁定，0 新候選、0 新對應。沒有因此執行公開站的 live golden，也沒有重產受追蹤的相容包。完整逐站原因見 Herdr `artifacts/w359/report.md`。
+
+| 來源 | 基準相符，沿用現有綁定 | 有差異，保留既有綁定 | 缺基準，僅確認既有綁定 |
+| --- | --- | --- | --- |
+| `river-fman.jar` | `AppDrama` ×2、`AppGet`、`AppYsV2`、`Bili` ×4、`Jpys`、`MoDu` | `Jys`（沿用 `Jpys`，HTTP 標頭與播放線路等不同）、`XYQHiker`（成員與規則實作不同） | `Douban` ×2、`Wwys` |
+| `xiaosa-0807.jar` | `AppYQK`、`Feiyu`、`HaokanDJ`、`HemaDJ`、`QimaoDJ`、`WeiguanDJ` | `App99`、`AppGet`（成員或請求處理不同） | |
+| `xyqxbpq.jar` | `XBPQ` ×9、`XYQHiker` ×2 | | |
+| `custom_spider.jar` | `Uvod` | | |
+
+從實際釘選的兩支原始 JAR 重新產生 `AppGet`、`AppYsV2`、`Jpys`、`XBPQ`、`XYQHiker` 五個基準。這批基準有 JAR 初始化反射或反編譯警告，保留精確比對，未開放新規則。這項限制只作用於新對應分析。
+
+### 9.3 驗證與自查
+
+- `python3 scripts/test_spider_compat.py` 用自有離線資料驗候選、拒絕原因、新 JAR SHA-256、每站 `ext`、未跑／失敗／逾時 golden 與相同範圍的衝突。測試的成功 golden 是受控替身。Android 原版執行不在此任務內。
+- `python3 scripts/test_pack_exclusions.py` 通過，本機驗證包 45 支腳本、0 對應、0 驗證問題。`swift test --package-path ios --filter 'SpiderPackTests|XBPQRuleTests|XYQHikerRuleTests|W338JarRuntimeTests'` 通過 70 項，包含 App 驗實際 JAR 及 W-338 開關／白名單。未改 Swift。
+- Ponytail 自查：取消以低精度成員排序摘要作為新規則證據。改用有序完整 SHA-256 token，測試初始化順序變更、簽章輸入與 helper 變更都會被拒絕。`overlap` 保留給排序與診斷。正式審查由 Reviewer-2 執行。
+
+### Recovery anchor
+
+- 工作樹 `task/W-359`，底稿見上。主工作區與 W-358 工作樹各自保留。初始無 dirty path。
+- 工具、測試、固定設定掃描與本機產包驗證完成。下一步：以本機 commit 送正式審查，通過後將工單狀態與證據回報 Manager。

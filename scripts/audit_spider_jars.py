@@ -19,8 +19,9 @@ Usage:
 
 `compat` downloads the JARs a configuration actually references, records their real SHA-256, and only
 emits a mapping (`build/compat/mappings.json`, packed by `spider_pack.py build --mappings`) for a class
-whose fingerprint equals exactly one adapter's baseline **and** whose site passed the existing live
-golden test through that adapter. Everything else is reported as pending, with the reasons.
+with exactly one matching baseline **and** a successful live golden test through that adapter.
+Everything else is reported with the reasons. `--previous-mappings` can recheck an earlier pack
+against fresh JAR bytes without silently changing which adapter a scope uses.
 """
 
 from __future__ import annotations
@@ -36,9 +37,12 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
+
+from spider_pack import DEFAULT_ORIGINS, mapping_scope
 
 # DEX type descriptors that tell us what a class needs from its host.
 DEPENDENCY_MARKERS = {
@@ -260,7 +264,8 @@ def audit(args) -> None:
 # protocol lives: paths, parameters, headers, keys, cipher modes, response fields, play flags. A call
 # into the JAR's own code is replaced by the *content* of the method it calls (to `CALL_DEPTH`
 # levels), so calling `md5` instead of `sha1` through a renamed helper is still a difference.
-# Two classes are compatible only when the multisets of their members' digests are equal.
+# Exact equality remains the primary check. A second fingerprint can admit a narrowly
+# defined syntax-only difference, but neither kind of candidate bypasses runtime verification.
 
 ALGORITHM = 1
 CALL_DEPTH = 3
@@ -335,11 +340,13 @@ class Tree:
 
     def __init__(self, root: str):
         self.files: dict[str, str] = {}
+        self.all_files: dict[str, str] = {}
         for base, _, files in os.walk(root):
             for name in files:
                 if name.endswith(".java"):
                     path = os.path.join(base, name)
                     fqn = os.path.relpath(path, root)[:-5].replace(os.sep, ".")
+                    self.all_files[fqn] = path
                     if is_own("L" + fqn.replace(".", "/") + ";"):
                         self.files[fqn] = path
         self._parsed: dict[str, dict] = {}
@@ -476,6 +483,22 @@ def collapse_qualified(tree: Tree, tokens: list) -> list:
     return out
 
 
+def literal_return_layout(tokens: list) -> list:
+    """JLS 15.8.5: `return (literal);` returns the same typed value as `return literal;`."""
+    normalized = []
+    i = 0
+    while i < len(tokens):
+        part = tokens[i:i + 5]
+        if (len(part) == 5 and part[0] == ("id", "return") and part[1] == ("op", "(")
+                and part[2][0] in {"str", "chr", "num"} and part[3:] == [("op", ")"), ("op", ";")]):
+            normalized.extend((part[0], part[2], part[4]))
+            i += 5
+        else:
+            normalized.append(tokens[i])
+            i += 1
+    return normalized
+
+
 class Fingerprinter:
     def __init__(self, tree: Tree, external: set[str], depth: int = CALL_DEPTH):
         self.tree, self.external, self.depth = tree, external | SPIDER_API, depth
@@ -570,6 +593,44 @@ class Fingerprinter:
         return {"fingerprint": digest_of(" ".join(sorted(m["deep"] for m in members))),
                 "chain": [c.rsplit(".", 1)[1] for c in chain], "members": members}
 
+    def layout_proof(self, fqn: str) -> dict | None:
+        """Compare ordered source tokens, including Init and own types referred to by name."""
+        by_name = collections.defaultdict(set)
+        for name in self.tree.all_files:
+            by_name[name.rsplit(".", 1)[1]].add(name)
+        init = "com.github.catvod.spider.Init"
+        pending = {fqn, init} if init in self.tree.files else {fqn}
+        hashes = {}
+        while pending:
+            name = pending.pop()
+            if name in hashes:
+                continue
+            with open(self.tree.all_files[name], encoding="utf-8", errors="replace") as handle:
+                source = handle.read()
+            if re.search(r"JADX (?:ERROR|WARN)|Method not decompiled|\bnative\b|DexClassLoader|"
+                         r"System\s*\.\s*load|java\.lang\.reflect|Class\s*\.\s*forName", source):
+                return None
+            tokens = tokenize(source)
+            references = {text for kind, text in tokens if kind == "id"}
+            pending.update(related for reference in references for related in by_name.get(reference, ())
+                           if related not in hashes and related != name)
+            if name == fqn:
+                declaration = [("id", "class"), ("id", name.rsplit(".", 1)[1])]
+                for i in range(len(tokens) - 1):
+                    if tokens[i:i + 2] == declaration:
+                        tokens[i + 1] = ("id", "$SPIDER")
+                        break
+                else:
+                    return None
+            # Keep declaration order, imports and every literal: field initialization order and
+            # a literal equal to the class name can both affect requests.
+            tokens = literal_return_layout(tokens)
+            hashes[name] = hashlib.sha256(json.dumps(tokens, ensure_ascii=False).encode()).hexdigest()
+        root = hashes.pop(fqn)
+        initializer = hashes.pop(init, None)
+        dependencies = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+        return {"version": 1, "class": root, "init": initializer, "dependencies": dependencies}
+
 
 def literal_kind(text: str) -> str:
     value = text[1:-1]
@@ -646,12 +707,26 @@ def decide(name: str, fingerprint: dict | None, category: str | None, registry: 
         return record
     if category in PROTECTED:
         return {"status": "pending", "reasons": [f"原生／加密載入：{PROTECTED[category]}"]}
+    proof = fingerprint.get("layoutProof")
     exact = sorted(adapter for adapter, base in baselines.items() if base["fingerprint"] == fingerprint["fingerprint"])
     if len(exact) == 1:
-        return {"status": "candidate", "adapter": exact[0], "reasons": [f"特徵與 {exact[0]} 的基準完全相同"]}
+        baseline_proof = baselines[exact[0]].get("layoutProof")
+        if baseline_proof and baseline_proof != proof:
+            return {"status": "pending", "closest": exact[0],
+                    "reasons": ["目標成員特徵相符，但 Init 或相關類別的證據不同或缺少"]}
+        return {"status": "candidate", "adapter": exact[0], "match": "exact",
+                "reasons": [f"特徵與 {exact[0]} 的基準完全相同"]}
     if exact:
         return {"status": "pending", "candidates": exact, "reasons": [f"多個 adapter 的基準都相同，無法排除：{', '.join(exact)}"]}
-    ranked = sorted(baselines, key=lambda a: -overlap(fingerprint, baselines[a]))
+    ranked = sorted(baselines, key=lambda a: (-overlap(fingerprint, baselines[a]), a))
+    near = [adapter for adapter in ranked if proof and baselines[adapter].get("layoutProof") == proof]
+    if len(near) == 1:
+        adapter = near[0]
+        return {"status": "candidate", "adapter": adapter, "match": "literal-return-layout",
+                "overlap": round(overlap(fingerprint, baselines[adapter]), 2),
+                "reasons": [f"{adapter} 的字面值回傳括號正規化後，類別與 Init 特徵皆相同"]}
+    if near:
+        return {"status": "pending", "candidates": near, "reasons": ["多個 adapter 的括號正規化證據相同"]}
     closest = ranked[0] if ranked and overlap(fingerprint, baselines[ranked[0]]) > 0 else None
     if not closest:
         return {"status": "pending", "reasons": ["沒有任何既有 adapter 的基準和它有相同的成員：需要新 adapter"]}
@@ -677,7 +752,7 @@ def sha256_file(path: str) -> str:
         return hashlib.sha256(handle.read()).hexdigest()
 
 
-def class_fingerprint(work: str, jar_path: str, class_name: str, cache: dict) -> tuple[dict | None, str | None]:
+def class_fingerprint(work: str, jar_path: str, class_name: str, cache: dict, *, with_layout=True) -> tuple[dict | None, str | None]:
     """(fingerprint, audit category) of `com.github.catvod.spider.<class_name>` in one JAR file."""
     sha = sha256_file(jar_path)
     if sha not in cache:
@@ -697,16 +772,26 @@ def class_fingerprint(work: str, jar_path: str, class_name: str, cache: dict) ->
     if fqn not in tree.files:
         return None, None
     category, _, _ = classify(tree.files[fqn], native)
-    return printer.fingerprint(fqn), category
+    fingerprint = printer.fingerprint(fqn)
+    if with_layout and not native and category not in PROTECTED:
+        layout = printer.layout_proof(fqn)
+        if layout is not None:
+            fingerprint["layoutProof"] = layout
+    return fingerprint, category
 
 
 def baseline(args) -> int:
     """Fingerprint the original class behind every port, from exactly the JAR it was ported from."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from spider_pack import DEFAULT_ORIGINS
     cache: dict = {}
     result, problems = {}, []
-    for adapter, origin in sorted(DEFAULT_ORIGINS.items()):
+    if args.adapter and os.path.exists(args.out):
+        with open(args.out, encoding="utf-8") as handle:
+            existing = json.load(handle)
+        if existing.get("algorithm") != ALGORITHM or existing.get("callDepth") != CALL_DEPTH:
+            sys.exit(f"{args.out} was made by another algorithm; rebuild the baseline")
+        result.update(existing["baselines"])
+    for adapter in sorted(set(args.adapter or DEFAULT_ORIGINS)):
+        origin = DEFAULT_ORIGINS[adapter]
         path = os.path.join(args.jars, origin["originJar"])
         if not os.path.exists(path) or sha256_file(path) != origin["jarSha256"]:
             problems.append(f"{adapter}: {origin['originJar']} missing or not the pinned {origin['jarSha256'][:16]}…")
@@ -749,16 +834,35 @@ def golden_site(site: dict, adapter: str, config_url: str) -> dict:
     return copy
 
 
+def golden_evidence(output: str, returncode: int, *, searchable: bool) -> tuple[bool, str]:
+    """Require all stages; publish statuses, never the live URL or response contents."""
+    stages = {
+        "home": r"home classes: \[[^\]\n]+\]", "category": r"category .+: [1-9]\d* items\b",
+        "detail": r"detail .+: flags=\[[^\]\n]+\], episodes=[1-9]\d*\b",
+        "player": r"player: parse=\S+ url=https?://\S+",
+    }
+    if searchable:
+        stages["search"] = r"search .+: [1-9]\d* results\b"
+    missing = [name for name, pattern in stages.items()
+               if not re.search(r"^\[golden\] " + pattern, output, re.MULTILINE)]
+    if returncode or missing:
+        return False, f"swift exit {returncode}; missing: {', '.join(missing) or 'none'}"
+    return True, f"swift exit 0; passed: {', '.join(stages)}"
+
+
 def run_golden(site: dict) -> tuple[bool, str]:
     """The existing live golden test (`SpiderGoldenTests`), driven through the adapter."""
     env = dict(os.environ, CSP_GOLDEN_SITE=json.dumps(site, ensure_ascii=False))
-    run = subprocess.run(["swift", "test", "--package-path", "ios", "--filter",
-                          "appGetDrivesTheWholeCatVodFlowAgainstTheLiveSite"],
-                         capture_output=True, text=True, env=env, timeout=1800)
-    output = run.stdout + run.stderr
-    passed = run.returncode == 0 and "[golden] player:" in output
-    lines = [l for l in output.splitlines() if "[golden]" in l or "✘" in l or "error:" in l]
-    return passed, " | ".join(lines[-6:])[:600]
+    try:
+        run = subprocess.run(["swift", "test", "--package-path", "ios", "--filter",
+                              "appGetDrivesTheWholeCatVodFlowAgainstTheLiveSite"],
+                             capture_output=True, text=True, env=env, timeout=1800)
+    except subprocess.TimeoutExpired:
+        return False, "live golden 逾時"
+    except OSError:
+        return False, "無法啟動 Swift golden 測試"
+    searchable = site.get("searchable") not in (0, "0")
+    return golden_evidence(run.stdout + run.stderr, run.returncode, searchable=searchable)
 
 
 def compat(args) -> int:
@@ -767,6 +871,18 @@ def compat(args) -> int:
     if data.get("algorithm") != ALGORITHM or data.get("callDepth") != CALL_DEPTH:
         sys.exit(f"{args.baselines} was made by another algorithm; run `baseline` again")
     baselines = data["baselines"]
+    has_layout_baselines = any(base.get("layoutProof") for base in baselines.values())
+    previous = {}
+    if args.previous_mappings:
+        with open(args.previous_mappings, encoding="utf-8") as handle:
+            for mapping in json.load(handle).get("mappings", []):
+                scope = mapping_scope(mapping)
+                evidence = mapping.get("evidence")
+                proof = evidence.get("layoutProof") if isinstance(evidence, dict) else None
+                provenance = (mapping["adapter"], mapping["jarSha256"], proof)
+                if previous.setdefault(scope, provenance) != provenance:
+                    sys.exit("previous mappings contain conflicting entries for one scope")
+    check_layout = has_layout_baselines or any(prior[2] for prior in previous.values())
     registry = registry_names()
     adapters_dir = "ios/Spiders"
     jar_files: dict[str, tuple[str, str] | None] = {}
@@ -805,7 +921,10 @@ def compat(args) -> int:
             located = jar_files[jar_url]
             key = (located[1] if located else jar_url, name)
             if key not in analysed:
-                fingerprint, category = class_fingerprint(args.work, located[0], name, cache) if located else (None, None)
+                fingerprint, category = class_fingerprint(
+                    args.work, located[0], name, cache,
+                    with_layout=check_layout and name not in registry["ported"],
+                ) if located else (None, None)
                 analysed[key] = {"fingerprint": fingerprint, **decide(name, fingerprint, category, registry, baselines)}
             decision = analysed[key]
             report["sites"].append({
@@ -813,12 +932,22 @@ def compat(args) -> int:
                 "jar": jar_url, "jarSha256": located[1] if located else None, "declaredMd5": declared,
                 **{k: v for k, v in decision.items() if k != "fingerprint"}, "reasons": list(decision["reasons"]),
                 "classFingerprint": decision["fingerprint"]["fingerprint"] if decision["fingerprint"] else None,
+                "layoutProof": decision["fingerprint"].get("layoutProof") if decision["fingerprint"] else None,
                 "_site": site})
 
     mappings = []
     for entry in report["sites"]:
         site = entry.pop("_site")
         if entry["status"] != "candidate":
+            continue
+        prior = previous.get(mapping_scope(entry))
+        if prior and prior[0] != entry["adapter"]:
+            entry["status"] = "pending"
+            entry["reasons"].append(f"先前對應 {prior[0]}，新候選為 {entry['adapter']}，需要重新確認協定")
+            continue
+        if prior and prior[2] and prior[2] != entry["layoutProof"]:
+            entry["status"] = "pending"
+            entry["reasons"].append("Init 或相關類別的證據和前次通過驗證的版本不同或缺少")
             continue
         if not args.runtime:
             entry["reasons"].append("尚未跑 runtime 驗證（加 --runtime）")
@@ -827,16 +956,17 @@ def compat(args) -> int:
         entry["runtime"] = evidence
         if not passed:
             entry["status"] = "pending"
-            entry["reasons"].append("靜態特徵相同，但 live golden 沒通過：無法驗證（不判定來源失效）")
+            entry["reasons"].append("靜態證據通過，但 live golden 沒通過：無法驗證（不判定來源失效）")
             continue
         entry["status"] = "mapped"
+        if prior and prior[1] != entry["jarSha256"]:
+            entry["revalidatedFrom"] = prior[1]
     # A key CatVod does not require to be unique is only mapped when every site wearing it passed.
-    blocked = {(e["config"], e["site"], e["class"], e["jar"]) for e in report["sites"] if e["status"] != "mapped"}
+    blocked = {mapping_scope(e) for e in report["sites"] if e["status"] != "mapped"}
     for entry in report["sites"]:
-        scope = (entry["config"], entry["site"], entry["class"], entry["jar"])
         if entry["status"] != "mapped":
             continue
-        if scope in blocked:
+        if mapping_scope(entry) in blocked:
             entry["status"] = "pending"
             entry["reasons"].append("同一個 key 的另一個站沒通過驗證")
             continue
@@ -846,18 +976,27 @@ def compat(args) -> int:
                    "jar": entry["jar"], "jarSha256": entry["jarSha256"], "adapter": entry["adapter"],
                    "adapterSha256": sha256_file(adapter_path),
                    "evidence": {"baseline": f"{base['class']}@{base['originJar']}#{base['jarSha256'][:16]}",
+                                "baselineFingerprint": base["fingerprint"],
+                                "match": entry["match"],
                                 "fingerprint": entry["classFingerprint"], "runtime": entry["runtime"],
                                 "analysed": report["generated"]}}
+        if entry["layoutProof"]:
+            mapping["evidence"]["layoutProof"] = entry["layoutProof"]
+        if "revalidatedFrom" in entry:
+            mapping["evidence"]["revalidatedFrom"] = entry["revalidatedFrom"]
         if mapping not in mappings:
             mappings.append(mapping)
 
     with open(os.path.join(args.work, "report.json"), "w", encoding="utf-8") as handle:
         json.dump(report, handle, ensure_ascii=False, indent=1)
-    with open(os.path.join(args.work, "mappings.json"), "w", encoding="utf-8") as handle:
-        json.dump({"mappings": mappings}, handle, ensure_ascii=False, indent=1)
-        handle.write("\n")
     with open(os.path.join(args.work, "report.md"), "w", encoding="utf-8") as handle:
         handle.write(markdown_report(report))
+    with tempfile.TemporaryDirectory(dir=args.work) as staging:
+        staged = os.path.join(staging, "mappings.json")
+        with open(staged, "w", encoding="utf-8") as handle:
+            json.dump({"mappings": mappings}, handle, ensure_ascii=False, indent=1)
+            handle.write("\n")
+        os.replace(staged, os.path.join(args.work, "mappings.json"))
     counts = collections.Counter(e["status"] for e in report["sites"])
     print(f"{len(report['sites'])} csp_ sites: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
     print(f"{len(mappings)} mapping(s) -> {os.path.join(args.work, 'mappings.json')}")
@@ -901,6 +1040,8 @@ def main() -> int:
     a.set_defaults(func=audit)
     b = sub.add_parser("baseline")
     b.add_argument("--jars", required=True, help="directory holding every origin JAR named in DEFAULT_ORIGINS")
+    b.add_argument("--adapter", action="append", choices=sorted(DEFAULT_ORIGINS),
+                   help="refresh a named adapter's baseline (repeatable); preserve other baselines in --out")
     b.add_argument("--work", default="build/compat")
     b.add_argument("--out", default="scripts/spider_baselines.json")
     b.set_defaults(func=baseline)
@@ -909,6 +1050,7 @@ def main() -> int:
     c.add_argument("--baselines", default="scripts/spider_baselines.json")
     c.add_argument("--work", default="build/compat")
     c.add_argument("--runtime", action="store_true", help="run the live golden test for every candidate")
+    c.add_argument("--previous-mappings", help="prior mappings.json or manifest whose adapter bindings to retain")
     c.set_defaults(func=compat)
     # The pre-IOS-POC-55 invocation had no subcommand; keep it working.
     argv = sys.argv[1:]

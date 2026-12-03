@@ -15,7 +15,7 @@ JAR a script was written from has changed underneath it.
 This tool never decompiles, executes or unpacks a JAR. It reads bytes and computes a digest.
 """
 
-import argparse, hashlib, json, os, pathlib, shutil, sys, urllib.request
+import argparse, hashlib, json, os, pathlib, shutil, sys, urllib.parse, urllib.request
 
 SCHEMA = 1
 HOST_API = 6
@@ -205,17 +205,32 @@ def build(args) -> int:
     return 0
 
 
+def mapping_scope(mapping: dict) -> tuple:
+    config = urllib.parse.urlsplit(mapping["config"])._replace(query="", fragment="").geturl()
+    return config, mapping["site"], mapping["class"], mapping["jar"]
+
+
 def mapping_problems(mappings, scripts) -> list:
     """A mapping is only meaningful against the exact adapter bytes it was verified with."""
     problems = []
+    seen = {}
     for mapping in mappings:
-        missing = [key for key in MAPPING_KEYS if not mapping.get(key)]
+        missing = [key for key in MAPPING_KEYS if not isinstance(mapping.get(key), str) or not mapping[key]]
         if missing:
-            problems.append(f"{mapping.get('class')}: missing {', '.join(missing)}")
-        elif scripts.get(mapping["adapter"]) != mapping["adapterSha256"]:
+            problems.append(f"{mapping.get('class')}: missing or invalid {', '.join(missing)}")
+            continue
+        if scripts.get(mapping["adapter"]) != mapping["adapterSha256"]:
             problems.append(f"{mapping['class']} -> {mapping['adapter']}: adapter is "
                             f"{(scripts.get(mapping['adapter']) or 'absent')[:16]}…, analysed against "
                             f"{mapping['adapterSha256'][:16]}… — run `audit_spider_jars.py compat` again")
+        try:
+            scope = mapping_scope(mapping)
+        except ValueError:
+            problems.append(f"{mapping['class']} ({mapping['site']}): invalid configuration URL")
+            continue
+        version = (mapping["jarSha256"], mapping["adapter"], mapping["adapterSha256"])
+        if seen.setdefault(scope, version) != version:
+            problems.append(f"{mapping['class']} ({mapping['site']}): conflicting mappings for one scope")
     return problems
 
 

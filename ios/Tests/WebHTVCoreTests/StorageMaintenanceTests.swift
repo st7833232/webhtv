@@ -102,6 +102,33 @@ struct StorageMaintenanceTests {
         #expect(FileManager.default.fileExists(atPath: locations.temporary.appendingPathComponent("fresh.tmp").path))
     }
 
+    /// W-363: 0.1.120–0.1.124 ran original JARs when the switch was on (W-338, removed by W-362). What
+    /// they wrote — Caches/jar-runtime (the JARs, the converted classes, the spiders' files and prefs)
+    /// and the JVM's own files in tmp — is listed and removed; what no list names in Application
+    /// Support is still kept (W-348).
+    @Test func theJarRuntimesLeftoversGoAndUnknownStoresStay() throws {
+        let locations = try scratch()
+        let runtime = locations.caches.appendingPathComponent("jar-runtime")
+        for path in ["jars/0123abcd.jar", "data/classes/0123abcd/index.json", "data/files/x", "data/cache/y",
+                     "data/prefs-spider.json"] {
+            try make(runtime.appendingPathComponent(path))
+        }
+        let jvmTemp = locations.temporary.appendingPathComponent("hsperfdata_mobile")
+        try make(jvmTemp.appendingPathComponent("123"), age: 3_600)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3_600)], ofItemAtPath: jvmTemp.path)
+        let unknownStore = locations.applicationSupport.appendingPathComponent("SomeFutureStore/data.json")
+        try make(unknownStore)
+
+        let items = StorageMaintenance.invalidItems(in: locations, keepConfigFiles: [], bundleIdentifier: Self.bundle,
+                                                    downloadsIdle: true)
+        #expect(Set(items.map(\.url.standardizedFileURL.path)) == Set([runtime, jvmTemp].map(\.standardizedFileURL.path)))
+        #expect(items.first { $0.url.lastPathComponent == "jar-runtime" }?.reason == .unknown)
+        #expect(StorageMaintenance.remove(items) > 0)
+        #expect(!FileManager.default.fileExists(atPath: runtime.path))
+        #expect(!FileManager.default.fileExists(atPath: jvmTemp.path))
+        #expect(FileManager.default.fileExists(atPath: unknownStore.path))
+    }
+
     // The download session's partial files are leftovers only when no download is unfinished.
     @Test func partialDownloadFilesGoOnlyWhenNoDownloadIsUnfinished() throws {
         let locations = try scratch()

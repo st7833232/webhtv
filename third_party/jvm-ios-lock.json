@@ -1,0 +1,46 @@
+{
+  "_comment": "Provenance for the embedded JVM runtime of the iOS app (W-338, W-346). .github/workflows/ios-jvm-build.yml builds it with ios/JarRuntime/build/*.sh from the inputs pinned here and publishes jvm-ios-iphoneos.zip as a prerelease asset; .github/workflows/ios-sidestore-release.yml downloads artifact.url, checks artifact.sha256 and unpacks it into third_party/jvm-ios before building, and fails when either is missing or wrong. The build scripts carry the same pins; the build workflow fails if they disagree with this file.",
+  "openjdk": {
+    "repo": "https://github.com/openjdk/mobile",
+    "commit": "c1ed06aaef34c8dccf71e236d1ffa20918a77cfb",
+    "variant": "zero",
+    "patch": {
+      "path": "ios/JarRuntime/build/patches/openjdk-ios-zero.patch",
+      "sha256": "6fdd1fd7e0acd08eca252ef7427a27b5c21cd7f752cf8b5ea236f31d2ce30f1b",
+      "note": "From Yingxia jo32/tvbox-silicon 7cdb62091f2d1ae20920b4aa9924f1ed365e2e89 (GPL-3.0-only patch on GPL-2.0+CPE code); see ios/JarRuntime/build/patches/README.md."
+    }
+  },
+  "libffi": {
+    "version": "3.4.8",
+    "url": "https://github.com/libffi/libffi/releases/download/v3.4.8/libffi-3.4.8.tar.gz",
+    "sha256": "bc9842a18898bfacb0ed1252c4febcc7e78fa139fd27fdc7a3e30d9d9356119b"
+  },
+  "boot_jdk": {
+    "name": "Temurin 26.0.2.1+1 aarch64 macOS",
+    "url": "https://github.com/adoptium/temurin26-binaries/releases/download/jdk-26.0.2.1%2B1/OpenJDK26U-jdk_aarch64_mac_hotspot_26.0.2.1_1.tar.gz",
+    "sha256": "8c77a069a150c5b1c80280269ba062463053ebb7619ddef38dcfe3921fc60bdd",
+    "note": "Builds Zero and the host jlink, and compiles host.jar; the same JDK release as openjdk.commit, which jlink requires."
+  },
+  "dex2class": {
+    "path": "ios/JarRuntime/dex2class",
+    "converter_version": "d2j2.4.39-w342.1",
+    "dex2jar": "2.4.39",
+    "note": "Built from the checked-out commit with the repo's Gradle wrapper (runtimeJars); the workflow fails if DexClassStore.CONVERTER_VERSION differs from converter_version."
+  },
+  "toolchain": {
+    "runner": "macos-26",
+    "xcode": "/Applications/Xcode_26.6.app",
+    "gradle_java": "17",
+    "autoconf": "Homebrew, unpinned; the version used is written to build-manifest.txt"
+  },
+  "artifact": {
+    "release_tag": "jvm-ios-zero-c1ed06aa-webhtv.1",
+    "name": "jvm-ios-iphoneos.zip",
+    "url": "",
+    "bytes": 0,
+    "sha256": "",
+    "release_commit": "",
+    "run": "",
+    "note": "Device slice only (iphoneos), which is all an app release needs. Contents: iphoneos/lib/libwebhtvjvm.a, iphoneos/Resources/{lib,jarhost}, jvm.xcconfig. The tag must not match ios-v*-b*; bump it to publish a new build, because the workflow refuses to replace a published one."
+  }
+}

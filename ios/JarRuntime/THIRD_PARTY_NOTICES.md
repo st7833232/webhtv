@@ -14,3 +14,9 @@ file is copied into the app bundle as `jarhost/THIRD_PARTY_NOTICES.md`.
 
 The modified OpenJDK source is the pinned revision plus the patch above; `build/build-zero.sh`
 reproduces it. WebHTV itself is GPL-3.0 (`LICENSE.md`).
+
+Corresponding source for a released app (W-346): the public repository
+<https://github.com/st7833232/webhtv> at the commit the release was built from holds the scripts,
+the patch and `third_party/jvm-ios-lock.json`, which pins every input (openjdk/mobile commit,
+libffi and boot JDK archives with SHA-256) and names the prerelease that holds the exact runtime
+build (`jvm-ios-iphoneos.zip` with its `build-manifest.txt`).

@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.121",
+          "date": "2026-12-03",
+          "localizedDescription": "最近觀看：\n- 刪除的觀看紀錄不會再自己跑回來；重新播放同一部影片時才會再出現。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.121-b122/WebHTV-0.1.121-122.ipa",
+          "size": 51138467,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.120",
           "date": "2026-12-03",
           "localizedDescription": "設定：\n- 「已存來源」與「設定來源」移到「內容來源」下方。\n\n儲存空間：\n- 「清除無效檔案」不再刪除追更清單與本機加入的站；不認得的檔案一律保留，只清除確定是舊版留下的項目。\n\n試驗功能：\n- 可在 App 內執行原版 JAR 爬蟲（設定中開啟，預設關閉）；第一次開啟這類站台需要等候轉換。\n",

@@ -36,11 +36,12 @@
   "artifact": {
     "release_tag": "jvm-ios-zero-c1ed06aa-webhtv.1",
     "name": "jvm-ios-iphoneos.zip",
-    "url": "",
-    "bytes": 0,
-    "sha256": "",
-    "release_commit": "",
-    "run": "",
+    "url": "https://github.com/st7833232/webhtv/releases/download/jvm-ios-zero-c1ed06aa-webhtv.1/jvm-ios-iphoneos.zip",
+    "bytes": 17616746,
+    "sha256": "720bfd3cf5ca614d02915377e2caab3c4495b66ddfbc7cfd4c508edaa56f3b88",
+    "release_commit": "5176bdcad26ce1b3ee11b24bf7f56c2952c0330b",
+    "run": "https://github.com/st7833232/webhtv/actions/runs/47014960604",
+    "published_note": "Published as a prerelease on 2026-12-03 by the run in run; the tag points at release_commit. sha256 matches the release asset digest and build-manifest.txt (which lists every file). No reference to pthread_jit_write_protect_np in libwebhtvjvm.a.",
     "note": "Device slice only (iphoneos), which is all an app release needs. Contents: iphoneos/lib/libwebhtvjvm.a, iphoneos/Resources/{lib,jarhost}, jvm.xcconfig. The tag must not match ios-v*-b*; bump it to publish a new build, because the workflow refuses to replace a published one."
   }
 }

@@ -14,13 +14,6 @@ on:
         required: false
         default: false
         type: boolean
-  # Temporary (W-346): GitHub dispatches only workflows that exist on the default branch, so the
-  # first build runs from a push to the task branch. Removed once the lock carries the artifact.
-  push:
-    branches:
-      - task/W-346
-    paths:
-      - ".github/workflows/ios-jvm-build.yml"
 
 permissions:
   contents: write
@@ -189,7 +182,7 @@ jobs:
           if-no-files-found: warn
 
       - name: Publish the prerelease
-        if: inputs.publish || github.event_name == 'push'
+        if: inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.lock.outputs.tag }}

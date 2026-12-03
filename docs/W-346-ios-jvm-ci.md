@@ -26,6 +26,9 @@
 
 ## 進度
 
-- [ ] commit 1：workflow＋lock（無產物）＋暫時觸發；push `task/W-346` 觸發建置。
-- [ ] commit 2：lock 填入產物 URL／SHA，拿掉暫時觸發。
+- [x] commit 1 `e81d4cd7`＋Ponytail 修正 `5176bdca`（pipefail 下 `grep -q` 會讓 nm 收到 SIGPIPE 而誤判失敗；`W338_WORK` 資料夾先建立）。Manager push 後由暫時觸發建置。
+  - run 47014960604：第一次排隊 15 分鐘沒有分到 macOS arm64 runner，被取消（GitHub 容量不足，與程式無關）；rerun 後成功，建置 15m43s。
+  - 腳本與 lock 釘選一致；dex2class 測試通過；產物解開 56 MB，zip 17,616,746 bytes，sha256 `720bfd3c…3b88`，與 release asset digest 及 `build-manifest.txt` 相同；`libwebhtvjvm.a` 沒有參照 `pthread_jit_write_protect_np`（0）。
+  - prerelease `jvm-ios-zero-c1ed06aa-webhtv.1`，tag 指向 `5176bdca`。
+- [x] commit 3：lock 填入產物 URL／bytes／SHA／commit／run，拿掉暫時觸發（之後只能從 `ios-poc` 以 `workflow_dispatch`＋`publish` 發布新版）。
 - [ ] 對 `task/W-346` dispatch `ios-sidestore-release.yml`（`dry_run=true`），確認 IPA 內有 JVM，記錄 IPA 大小。

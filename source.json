@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.122",
+          "date": "2026-12-03",
+          "localizedDescription": "儲存空間：\n- 「初始化 WebHTV」的說明與確認視窗補上會一併刪除追更清單與本機加入的站，避免誤刪。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.122-b123/WebHTV-0.1.122-123.ipa",
+          "size": 51138501,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.121",
           "date": "2026-12-03",
           "localizedDescription": "最近觀看：\n- 刪除的觀看紀錄不會再自己跑回來；重新播放同一部影片時才會再出現。\n",

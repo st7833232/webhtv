@@ -167,16 +167,19 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
 /// IOS-POC-43: two sniffs at once. Playback keeps "the newest wins" — the earlier one comes back
 /// empty — while the source check, which sniffs eight sites side by side, lets both finish.
 @MainActor @Test(.oneWebViewAtATime) func overlappingSniffsCancelUnlessTheyWaitTheirTurn() async throws {
-    func page(_ n: Int) -> URL {
+    func page(_ n: Int, after milliseconds: Int = 300) -> URL {
         // The stream is requested late, so the second sniff starts while the first still waits.
         let html = "<html><body><script>setTimeout(function () { var x = new XMLHttpRequest(); "
-            + "x.open('GET', 'https://cdn.example.com/\(n)/index.m3u8'); }, 300);</script></body></html>"
+            + "x.open('GET', 'https://cdn.example.com/\(n)/index.m3u8'); }, \(milliseconds));</script></body></html>"
         return URL(string: "data:text/html;charset=utf-8;base64,\(Data(html.utf8).base64EncodedString())")!
     }
     func stream(_ n: Int) -> String { "https://cdn.example.com/\(n)/index.m3u8" }
     let sniffer = MediaSniffer()
 
-    let older = Task { await sniffer.sniff(page: page(1), timeout: .seconds(6)) }
+    // W-356: the older page asks for its stream after 2 s, not 300 ms. With 300 ms a busy main actor
+    // could start the newer sniff after the older one had already found its stream, and the test
+    // failed though nothing was wrong; a cancel that does not work still lets it find one at 2 s.
+    let older = Task { await sniffer.sniff(page: page(1, after: 2000), timeout: .seconds(6)) }
     try await Task.sleep(for: .milliseconds(100))
     let newer = await sniffer.sniff(page: page(2), timeout: .seconds(6))
     #expect(await older.value == nil)
@@ -191,6 +194,40 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     }
     #expect(await waiting.value?.absoluteString == stream(3))
     #expect(queued?.absoluteString == stream(4))
+}
+
+/// W-356: the newest sniff wins while the ad rules are still compiling. The check for a sniff in
+/// flight came before that compile and the sniff took its place only after it, so two sniffs started
+/// together both ran, and the older one came back with its own stream.
+@MainActor @Test(.oneWebViewAtATime) func theNewestSniffWinsWhileTheAdRulesCompile() async throws {
+    func page(_ n: Int) -> URL {
+        let html = "<html><body><script>setTimeout(function () { var x = new XMLHttpRequest(); "
+            + "x.open('GET', 'https://cdn.example.com/\(n)/index.m3u8'); }, 300);</script></body></html>"
+        return URL(string: "data:text/html;charset=utf-8;base64,\(Data(html.utf8).base64EncodedString())")!
+    }
+    let sniffer = MediaSniffer()
+    // A list not compiled yet by this sniffer, so its first sniff waits on the compile.
+    sniffer.adBlockList = try #require(AdBlockList.make(ads: ["w356-ads.example.com"]))
+
+    // Both start before either compile is answered: the main actor runs them in this order.
+    let older = Task { await sniffer.sniff(page: page(1), timeout: .seconds(6)) }
+    let newer = Task { await sniffer.sniff(page: page(2), timeout: .seconds(6)) }
+    #expect(await older.value == nil, "a newer sniff replaced it while the rules compiled")
+    #expect(await newer.value?.absoluteString == "https://cdn.example.com/2/index.m3u8")
+
+    // A queued sniff (the source check's) that takes its place while a play waits on the compile is
+    // cancelled when the play goes ahead. The play runs up to the compile first; the list is then
+    // taken away, so the queued sniff waits on no compile of its own and starts at once.
+    let checking = MediaSniffer()
+    checking.adBlockList = try #require(AdBlockList.make(ads: ["w356-queued-ads.example.com"]))
+    let playing = Task { await checking.sniff(page: page(4), timeout: .seconds(6)) }
+    await Task.yield()
+    checking.adBlockList = nil
+    let queued = Task {
+        await MediaSniffer.waitsForTurn.withValue(true) { await checking.sniff(page: page(3), timeout: .seconds(6)) }
+    }
+    #expect(await queued.value == nil, "a play replaces a queued sniff that started while the rules compiled")
+    #expect(await playing.value?.absoluteString == "https://cdn.example.com/4/index.m3u8")
 }
 
 /// `MediaProbe` is what keeps the sniffer off the playback path for streams that already work:

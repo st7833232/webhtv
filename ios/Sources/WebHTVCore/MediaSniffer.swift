@@ -110,6 +110,8 @@ public final class MediaSniffer {
     nonisolated public static let defaultExclusions = [".html", ".css", ".js?", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".woff"]
 
     private var collector: Collector?
+    /// W-356: counts the sniffs that replace the one in flight (every sniff not waiting its turn).
+    private var newest = 0
 
     /// Set by a caller that runs sniffs side by side — the source check (IOS-POC-43), eight sites at
     /// once — so its sniffs wait for the one in flight instead of cancelling it. Cancelling made
@@ -268,8 +270,20 @@ public final class MediaSniffer {
         }
 
         let queued = Self.waitsForTurn.get()
-        if !queued, let live = collector { live.cancel() }
+        if !queued {
+            newest += 1
+            collector?.cancel()
+        }
+        let turn = newest
         let rules = await contentRules()
+        // W-356: a newer sniff that started while this one waited on the compile replaces it, as it
+        // would have replaced a running one. Numbered before the wait, so the one called last wins
+        // whichever compile is answered first; and what took its place during the wait — a queued
+        // sniff — is cancelled now, with nothing awaited between this and taking its place.
+        if !queued {
+            if turn != newest { return nil }
+            collector?.cancel()
+        }
         while queued, collector != nil { await withCheckedContinuation { waiting.append($0) } }
         let collector = Collector(rules: rules, ruleset: snifferRules,
                                   captureSubtitles: captureSubtitles, subtitleGrace: subtitleGrace)

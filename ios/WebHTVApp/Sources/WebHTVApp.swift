@@ -2717,6 +2717,47 @@ private struct SettingsView: View {
                 Text("開新的影片時使用。同一部片換集沿用播放中調整的速度；播放中調整不會改變這裡的設定。2.5×、3× 在原生播放器不支援的影片上會改用 MPV。")
             }
 
+            // W-347: content sources right below the default speed (user 2026-12-03).
+            Section {
+                NavigationLink {
+                    SiteChoiceList(sites: sites, source: source, selectedSiteID: $selectedSiteID, onOpenHome: onOpenHome)
+                } label: {
+                    LabeledContent("目前來源", value: currentSiteName)
+                }
+                // W-277: a site by its address. Local sites belong to a source, so there must be one (W-275 §4.4.3).
+                NavigationLink("新增站台（自動偵測）") {
+                    // Only the configuration's own: the same api added again renames the local site (W-275 §4.4).
+                    AddSiteView(source: source, existingAPIs: LocalSites.remoteAPIs(sites.filter { !LocalSites.isLocal($0) }),
+                                onAdd: onAddLocal)
+                }
+                .disabled(sites.isEmpty)
+                if !localSites.isEmpty {
+                    NavigationLink {
+                        LocalSiteListView(sites: localSites, remoteAPIs: LocalSites.remoteAPIs(sites.filter { !LocalSites.isLocal($0) }),
+                                          listedKeys: Set(sites.map(\.key)), onRename: onRenameLocal, onRemove: onRemoveLocal)
+                    } label: {
+                        LabeledContent("本機加入的站", value: "\(localSites.count) 個")
+                    }
+                }
+                // IOS-POC-41C
+                NavigationLink("檢查來源") { SourceCheckView(sites: sites, source: source) }
+                // W-316 A6
+                NavigationLink("站點順序與搜尋") { SearchSitesView(sites: sites, source: source) }
+                // IOS-POC-41B: Android's 站點健康排序 and its 清空.
+                Toggle("站點健康排序", isOn: $healthSort)
+                // W-316 A10
+                Toggle("略過一直失敗的站", isOn: $skipFailing)
+                Button(healthCleared ? "站點健康記錄已清空" : "清除站點健康記錄", role: .destructive) {
+                    Task { await SiteHealthStore.shared.clear(); healthCleared = true }
+                }
+                .disabled(healthCleared)
+            } header: {
+                Text("內容來源")
+            } footer: {
+                Text((sites.isEmpty ? "新增站台：請先加入設定來源，本機加入的站會跟著目前的設定來源。\n" : "")
+                     + "來源清單的圓點依平常瀏覽、搜尋、詳情與播放的結果標示：綠色正常、黃色不確定、紅色常失敗，沒用過的站沒有圓點。開啟排序時較健康的來源排在前面；在「站點順序與搜尋」拖曳過的站固定排在最前，其餘才依健康或設定檔順序。開啟「略過一直失敗的站」時，全站台搜尋會暫時略過最近連續搜尋失敗 3 次以上的站，一週後或手動重試時再問。記錄只存在這支手機，也取決於當時的網路。")
+            }
+
             // IOS-POC-25: Android's 智慧去廣 (`Setting.isAdblock()`), on by default.
             Section {
                 Toggle("智慧去廣", isOn: $adSkip)
@@ -2810,46 +2851,6 @@ private struct SettingsView: View {
                 NavigationLink("線上字幕來源") { SubtitleSourceSettingsView() }
             } footer: {
                 Text("OpenSubtitles 與射手網需要你自己申請的 API key／token，只存在這支手機的鑰匙圈。")
-            }
-
-            Section {
-                NavigationLink {
-                    SiteChoiceList(sites: sites, source: source, selectedSiteID: $selectedSiteID, onOpenHome: onOpenHome)
-                } label: {
-                    LabeledContent("目前來源", value: currentSiteName)
-                }
-                // W-277: a site by its address. Local sites belong to a source, so there must be one (W-275 §4.4.3).
-                NavigationLink("新增站台（自動偵測）") {
-                    // Only the configuration's own: the same api added again renames the local site (W-275 §4.4).
-                    AddSiteView(source: source, existingAPIs: LocalSites.remoteAPIs(sites.filter { !LocalSites.isLocal($0) }),
-                                onAdd: onAddLocal)
-                }
-                .disabled(sites.isEmpty)
-                if !localSites.isEmpty {
-                    NavigationLink {
-                        LocalSiteListView(sites: localSites, remoteAPIs: LocalSites.remoteAPIs(sites.filter { !LocalSites.isLocal($0) }),
-                                          listedKeys: Set(sites.map(\.key)), onRename: onRenameLocal, onRemove: onRemoveLocal)
-                    } label: {
-                        LabeledContent("本機加入的站", value: "\(localSites.count) 個")
-                    }
-                }
-                // IOS-POC-41C
-                NavigationLink("檢查來源") { SourceCheckView(sites: sites, source: source) }
-                // W-316 A6
-                NavigationLink("站點順序與搜尋") { SearchSitesView(sites: sites, source: source) }
-                // IOS-POC-41B: Android's 站點健康排序 and its 清空.
-                Toggle("站點健康排序", isOn: $healthSort)
-                // W-316 A10
-                Toggle("略過一直失敗的站", isOn: $skipFailing)
-                Button(healthCleared ? "站點健康記錄已清空" : "清除站點健康記錄", role: .destructive) {
-                    Task { await SiteHealthStore.shared.clear(); healthCleared = true }
-                }
-                .disabled(healthCleared)
-            } header: {
-                Text("內容來源")
-            } footer: {
-                Text((sites.isEmpty ? "新增站台：請先加入設定來源，本機加入的站會跟著目前的設定來源。\n" : "")
-                     + "來源清單的圓點依平常瀏覽、搜尋、詳情與播放的結果標示：綠色正常、黃色不確定、紅色常失敗，沒用過的站沒有圓點。開啟排序時較健康的來源排在前面；在「站點順序與搜尋」拖曳過的站固定排在最前，其餘才依健康或設定檔順序。開啟「略過一直失敗的站」時，全站台搜尋會暫時略過最近連續搜尋失敗 3 次以上的站，一週後或手動重試時再問。記錄只存在這支手機，也取決於當時的網路。")
             }
 
             if let site = sites.first(where: { $0.id == selectedSiteID }) ?? sites.first {

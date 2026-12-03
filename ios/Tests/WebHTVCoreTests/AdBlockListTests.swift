@@ -180,6 +180,28 @@ private func load(_ url: URL, rules: WKContentRuleList?) async -> Bool {
     try? await store?.removeContentRuleList(forIdentifier: b.identifier)
 }
 
+/// W-357: the list switches from A to B while A is still compiling. A's rules must neither be kept
+/// for B nor handed to the sniff that asked; the next compile is B's own.
+@MainActor
+@Test(.oneWebViewAtATime) func aListReplacedWhileItCompilesIsNeitherKeptNorUsed() async throws {
+    let sniffer = MediaSniffer()
+    let a = try #require(AdBlockList.make(ads: ["w357-a-ads.example.com"]))
+    let b = try #require(AdBlockList.make(ads: ["w357-b-ads.example.com"]))
+
+    sniffer.adBlockList = a
+    let compiling = Task { await sniffer.compiledRulesForTesting() }
+    // The main actor runs the task up to its compile before coming back here.
+    await Task.yield()
+    sniffer.adBlockList = b
+    #expect(await compiling.value == nil, "the sniff that asked must not get A's rules once B is active")
+    #expect(sniffer.compiled == nil, "B must not inherit A's compiled list")
+    #expect(await sniffer.compiledRulesForTesting()?.identifier == b.identifier)
+
+    let store = WKContentRuleListStore.default()
+    try? await store?.removeContentRuleList(forIdentifier: a.identifier)
+    try? await store?.removeContentRuleList(forIdentifier: b.identifier)
+}
+
 // MARK: - Helpers
 
 /// A one-connection-at-a-time HTTP server that records which paths were actually requested.

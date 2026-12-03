@@ -172,6 +172,9 @@ public final class MediaSniffer {
         let store = WKContentRuleListStore.default()
         let list = try? await store?.compileContentRuleList(forIdentifier: adBlockList.identifier,
                                                             encodedContentRuleList: adBlockList.json)
+        // W-357: the configuration may have changed during the compile; its `didSet` already cleared
+        // `compiled`, so A's rules are neither kept for B nor used by this sniff.
+        guard self.adBlockList == adBlockList else { return nil }
         compiled = list
         return list
     }

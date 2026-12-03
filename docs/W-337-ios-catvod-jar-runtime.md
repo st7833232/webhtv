@@ -1,5 +1,7 @@
 # W-337 iOS 裝置內執行原版 CatVod JAR：設計決策
 
+> **已倒回（W-362，2026-12-03）**：使用者決定倒回今天的 JAR 執行環境（授權問題見 W-360、W-361）。本文件描述的程式、CI 與產物都已從 ios-poc 移除，文件保留作紀錄。倒回前的完整狀態在本機分支 `ios-poc-jar-runtime`（`3708fcda`），恢復方式見 `docs/W-362-revert-jar-runtime.md`。
+
 > herdr 工單 W-337（CatVod JAR 設計），與 `docs/W-337-ios-offline-autodelete-mpv-end.md` 無關（另一條工作線同用 W-33x 編號）。
 
 ## Recovery anchor

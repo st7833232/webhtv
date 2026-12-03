@@ -16,11 +16,6 @@ on:
         required: false
         default: ""
         type: string
-      dry_run:
-        description: "Build and check the IPA only: no GitHub Release, no source.json change (W-346)"
-        required: false
-        default: false
-        type: boolean
   push:
     tags:
       - "ios-v*-b*"
@@ -104,29 +99,6 @@ jobs:
         with:
           python-version: "3.13"
 
-      # W-346: the embedded JVM (W-338) is a pinned prerelease asset built by ios-jvm-build.yml.
-      # A release without it must not happen silently, so a missing or wrong download fails here.
-      - name: Fetch the JVM runtime
-        run: |
-          set -euo pipefail
-          python3 - > "$RUNNER_TEMP/jvm.env" <<'EOF'
-          import json, sys
-          artifact = json.load(open("third_party/jvm-ios-lock.json"))["artifact"]
-          if not artifact["url"] or not artifact["sha256"]:
-              sys.exit("::error title=JVM runtime::third_party/jvm-ios-lock.json has no published artifact")
-          print(artifact["url"])
-          print(artifact["sha256"])
-          EOF
-          { read -r url; read -r sha256; } < "$RUNNER_TEMP/jvm.env"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/jvm-ios.zip" "$url"
-          echo "$sha256  $RUNNER_TEMP/jvm-ios.zip" | shasum -a 256 -c -
-          rm -rf third_party/jvm-ios && mkdir -p third_party/jvm-ios
-          unzip -q "$RUNNER_TEMP/jvm-ios.zip" -d third_party/jvm-ios
-          test -s third_party/jvm-ios/jvm.xcconfig
-          test -s third_party/jvm-ios/iphoneos/lib/libwebhtvjvm.a
-          test -s third_party/jvm-ios/iphoneos/Resources/lib/lib/modules
-          test -s third_party/jvm-ios/iphoneos/Resources/jarhost/host.jar
-
       - name: Prepare CPython payload
         env:
           PYTHON_HOST: ${{ steps.host-python.outputs.python-path }}
@@ -170,19 +142,6 @@ jobs:
             EXPANDED_CODE_SIGN_IDENTITY_NAME='Ad Hoc' \
             build
 
-      - name: Check the JVM runtime is in the app
-        run: |
-          set -euo pipefail
-          app=build/DerivedData/Build/Products/Release-iphoneos/WebHTVApp.app
-          for f in lib/lib/modules lib/conf/security/java.security jarhost/host.jar jarhost/dex2class.jar \
-                   jarhost/THIRD_PARTY_NOTICES.md; do
-            test -s "$app/$f" || { echo "::error title=JVM runtime::$f is not in the app"; exit 1; }
-          done
-          # grep reads all of nm's output: with pipefail, grep -q would SIGPIPE nm and fail the step.
-          nm -gU "$app/WebHTVApp" | grep ' _webhtv_jvm_start$' >/dev/null \
-            || { echo "::error title=JVM runtime::_webhtv_jvm_start is not in the app binary"; exit 1; }
-          echo "JVM runtime in the app: $(du -sh "$app/lib" | cut -f1) java.home, $(du -sh "$app/jarhost" | cut -f1) jarhost"
-
       - name: Package and validate IPA
         env:
           ASSET: ${{ steps.meta.outputs.asset }}
@@ -209,18 +168,8 @@ jobs:
           npx --yes ajv-cli@5.0.0 validate --strict=false \
             -s "$RUNNER_TEMP/sidestore-schema.json" \
             -d "$RUNNER_TEMP/source.json"
-          echo "IPA: dist/$ASSET $(stat -f %z "dist/$ASSET") bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload the dry-run IPA
-        if: inputs.dry_run
-        uses: actions/upload-artifact@v4
-        with:
-          name: dry-run-${{ steps.meta.outputs.asset }}
-          path: dist/${{ steps.meta.outputs.asset }}
-          retention-days: 3
 
       - name: Create or update GitHub Release
-        if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.meta.outputs.tag }}
@@ -241,7 +190,6 @@ jobs:
           fi
 
       - name: Verify public Release URL
-        if: ${{ !inputs.dry_run }}
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           ASSET: ${{ steps.meta.outputs.asset }}
@@ -252,7 +200,6 @@ jobs:
           cmp "dist/$ASSET" "$RUNNER_TEMP/released.ipa"
 
       - name: Publish source.json on ios-poc
-        if: ${{ !inputs.dry_run }}
         env:
           VERSION: ${{ steps.meta.outputs.version }}
           BUILD: ${{ steps.meta.outputs.build }}
@@ -284,7 +231,6 @@ jobs:
           fi
 
       - name: Release summary
-        if: ${{ !inputs.dry_run }}
         run: |
           {
             echo "### SideStore release"

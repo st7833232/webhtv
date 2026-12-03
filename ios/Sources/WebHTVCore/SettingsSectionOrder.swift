@@ -4,7 +4,9 @@ import Foundation
 /// stored by, so a raw value never changes once released; a new section gets a new case placed where it
 /// should appear for a viewer who never reordered.
 public enum SettingsSection: String, CaseIterable, Sendable {
-    case appearance, player, speed, contentSource, savedSources, configSource, adSkip, youtube, jarRuntime,
+    // W-362: `jarRuntime` (the JAR runtime's switch, shipped in 0.1.120 to 0.1.124) is gone with the runtime;
+    // an order saved with it is merged like any unknown id, so the id is never reused.
+    case appearance, player, speed, contentSource, savedSources, configSource, adSkip, youtube,
          translation, offline, storage, subtitles, developer, spiderTool
 
     /// The stored ids turned into a full order: unknown and repeated ids are dropped (first one wins), and a

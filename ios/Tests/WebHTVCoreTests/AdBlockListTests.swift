@@ -189,10 +189,12 @@ private func load(_ url: URL, rules: WKContentRuleList?) async -> Bool {
     let b = try #require(AdBlockList.make(ads: ["w357-b-ads.example.com"]))
 
     sniffer.adBlockList = a
+    // The main actor runs the two in this order: A's compile starts, then the list becomes B before the
+    // compile can answer. W-364: switching in the test after a `Task.yield()` instead left a gap; a busy
+    // main actor resumed the test after A's compile had answered, and A's rules were rightly returned.
     let compiling = Task { await sniffer.compiledRulesForTesting() }
-    // The main actor runs the task up to its compile before coming back here.
-    await Task.yield()
-    sniffer.adBlockList = b
+    let switching = Task { sniffer.adBlockList = b }
+    await switching.value
     #expect(await compiling.value == nil, "the sniff that asked must not get A's rules once B is active")
     #expect(sniffer.compiled == nil, "B must not inherit A's compiled list")
     #expect(await sniffer.compiledRulesForTesting()?.identifier == b.identifier)

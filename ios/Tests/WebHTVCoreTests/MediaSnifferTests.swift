@@ -216,15 +216,17 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(await newer.value?.absoluteString == "https://cdn.example.com/2/index.m3u8")
 
     // A queued sniff (the source check's) that takes its place while a play waits on the compile is
-    // cancelled when the play goes ahead. The play runs up to the compile first; the list is then
-    // taken away, so the queued sniff waits on no compile of its own and starts at once.
+    // cancelled when the play goes ahead. The main actor runs the two in this order: the play goes up
+    // to the compile, then the queued sniff takes the list away, so it waits on no compile of its own
+    // and starts before the compile can answer. W-364: taking the list away in the test after a
+    // `Task.yield()` instead left a gap; a busy main actor resumed the test after the compile had
+    // answered, the play went first, and the queued sniff rightly waited its turn.
     let checking = MediaSniffer()
     checking.adBlockList = try #require(AdBlockList.make(ads: ["w356-queued-ads.example.com"]))
     let playing = Task { await checking.sniff(page: page(4), timeout: .seconds(6)) }
-    await Task.yield()
-    checking.adBlockList = nil
     let queued = Task {
-        await MediaSniffer.waitsForTurn.withValue(true) { await checking.sniff(page: page(3), timeout: .seconds(6)) }
+        checking.adBlockList = nil
+        return await MediaSniffer.waitsForTurn.withValue(true) { await checking.sniff(page: page(3), timeout: .seconds(6)) }
     }
     #expect(await queued.value == nil, "a play replaces a queued sniff that started while the rules compiled")
     #expect(await playing.value?.absoluteString == "https://cdn.example.com/4/index.m3u8")

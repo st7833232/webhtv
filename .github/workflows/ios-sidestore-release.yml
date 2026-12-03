@@ -178,7 +178,8 @@ jobs:
                    jarhost/THIRD_PARTY_NOTICES.md; do
             test -s "$app/$f" || { echo "::error title=JVM runtime::$f is not in the app"; exit 1; }
           done
-          nm -gU "$app/WebHTVApp" | grep -q ' _webhtv_jvm_start$' \
+          # grep reads all of nm's output: with pipefail, grep -q would SIGPIPE nm and fail the step.
+          nm -gU "$app/WebHTVApp" | grep ' _webhtv_jvm_start$' >/dev/null \
             || { echo "::error title=JVM runtime::_webhtv_jvm_start is not in the app binary"; exit 1; }
           echo "JVM runtime in the app: $(du -sh "$app/lib" | cut -f1) java.home, $(du -sh "$app/jarhost" | cut -f1) jarhost"
 

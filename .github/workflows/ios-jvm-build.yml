@@ -114,6 +114,7 @@ jobs:
         run: |
           set -euo pipefail
           export JOBS="$(sysctl -n hw.ncpu)"
+          mkdir -p "$W338_WORK" # the script downloads the boot JDK into it before creating anything
           ios/JarRuntime/build/build-zero.sh ios 2>&1 | tee "$RUNNER_TEMP/out/build-zero.log"
 
       - name: Build the host jlink
@@ -138,7 +139,8 @@ jobs:
             test -s "$dir/$f" || { echo "::error title=Package::missing $dir/$f"; exit 1; }
           done
           test -s third_party/jvm-ios/jvm.xcconfig
-          nm -gU "$dir/lib/libwebhtvjvm.a" 2>/dev/null | grep -q ' _webhtv_jvm_start$' \
+          # grep reads all of nm's output: with pipefail, grep -q would SIGPIPE nm and fail the step.
+          nm -gU "$dir/lib/libwebhtvjvm.a" 2>/dev/null | grep ' _webhtv_jvm_start$' >/dev/null \
             || { echo "::error title=Package::_webhtv_jvm_start is not in libwebhtvjvm.a"; exit 1; }
           # No JIT on iOS: report any reference to the JIT write-protect API (W-337 9.2).
           jit="$(nm -u "$dir/lib/libwebhtvjvm.a" 2>/dev/null | grep -c pthread_jit_write_protect_np || true)"

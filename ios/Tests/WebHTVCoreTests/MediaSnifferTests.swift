@@ -24,7 +24,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     return await MediaSniffer().sniffWithSubtitles(page: page, timeout: timeout, subtitleGrace: grace)
 }
 
-@MainActor @Test func catchesAStreamRequestedThroughXMLHttpRequest() async throws {
+@MainActor @Test(.oneWebViewAtATime) func catchesAStreamRequestedThroughXMLHttpRequest() async throws {
     // hls.js and every 苹果CMS player skin fetch the playlist this way.
     let found = await sniff("""
     <html><body><script>
@@ -35,7 +35,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.absoluteString == "https://cdn.example.com/a/index.m3u8")
 }
 
-@MainActor @Test func catchesAStreamRequestedThroughFetch() async throws {
+@MainActor @Test(.oneWebViewAtATime) func catchesAStreamRequestedThroughFetch() async throws {
     let found = await sniff("""
     <html><body><script>
       fetch('https://cdn.example.com/b/master.m3u8').catch(function () {});
@@ -44,7 +44,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.absoluteString == "https://cdn.example.com/b/master.m3u8")
 }
 
-@MainActor @Test func catchesAStreamAssignedToAVideoElementSource() async throws {
+@MainActor @Test(.oneWebViewAtATime) func catchesAStreamAssignedToAVideoElementSource() async throws {
     // A native player sets `src` instead of issuing a request the hook could intercept.
     let found = await sniff("""
     <html><body><video id="v"></video><script>
@@ -54,21 +54,21 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.absoluteString == "https://cdn.example.com/c/movie.mp4")
 }
 
-@MainActor @Test func catchesAStreamInMarkupThatWasNeverTouchedByScript() async throws {
+@MainActor @Test(.oneWebViewAtATime) func catchesAStreamInMarkupThatWasNeverTouchedByScript() async throws {
     let found = await sniff("""
     <html><body><video><source src="https://cdn.example.com/d/clip.flv"></video></body></html>
     """)
     #expect(found?.absoluteString == "https://cdn.example.com/d/clip.flv")
 }
 
-@MainActor @Test func resolvesARelativeStreamAgainstThePage() async throws {
+@MainActor @Test(.oneWebViewAtATime) func resolvesARelativeStreamAgainstThePage() async throws {
     let found = await MediaSniffer().sniff(
         page: URL(string: "https://host.example/play/1.html")!, timeout: .seconds(4))
     // host.example does not resolve, so this must come back nil rather than hang to the timeout.
     #expect(found == nil)
 }
 
-@MainActor @Test func ignoresAssetsThatAreNotTheStream() async throws {
+@MainActor @Test(.oneWebViewAtATime) func ignoresAssetsThatAreNotTheStream() async throws {
     // Everything here matches "looks like a URL" but none of it is media; the sniff must time out
     // rather than hand back a stylesheet or a poster image.
     let found = await sniff("""
@@ -82,7 +82,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found == nil)
 }
 
-@MainActor @Test func reportsTheFirstMatchWhenAPageRequestsSeveral() async throws {
+@MainActor @Test(.oneWebViewAtATime) func reportsTheFirstMatchWhenAPageRequestsSeveral() async throws {
     let found = await sniff("""
     <html><body><script>
       var a = new XMLHttpRequest(); a.open('GET', 'https://cdn.example.com/first/index.m3u8');
@@ -92,7 +92,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.absoluteString == "https://cdn.example.com/first/index.m3u8")
 }
 
-@MainActor @Test func capturesADeclaredTrackWithItsMetadata() async throws {
+@MainActor @Test(.oneWebViewAtATime) func capturesADeclaredTrackWithItsMetadata() async throws {
     let found = await sniffResult("""
     <html><body><video>
       <source src="https://cdn.example.com/show/master.m3u8">
@@ -107,7 +107,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     ])
 }
 
-@MainActor @Test func capturesASubtitleRequestedJustAfterTheMediaURL() async throws {
+@MainActor @Test(.oneWebViewAtATime) func capturesASubtitleRequestedJustAfterTheMediaURL() async throws {
     // A microtask, not a timer: the subtitle is still posted after the media URL, but a 40 ms
     // setTimeout under CPU load fired past the 180 ms grace and failed half the runs (W-68).
     let found = await sniffResult("""
@@ -124,7 +124,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.subtitles.first?.format == "application/x-subrip")
 }
 
-@MainActor @Test func aSubtitleRequestAloneIsNeverMistakenForTheVideo() async throws {
+@MainActor @Test(.oneWebViewAtATime) func aSubtitleRequestAloneIsNeverMistakenForTheVideo() async throws {
     let found = await sniffResult("""
     <html><body><script>
       fetch('https://cdn.example.com/show/captions.vtt').catch(function () {});
@@ -133,7 +133,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found == nil)
 }
 
-@MainActor @Test func aLaterTrackDeclarationUpgradesMetadataForTheSameURL() async throws {
+@MainActor @Test(.oneWebViewAtATime) func aLaterTrackDeclarationUpgradesMetadataForTheSameURL() async throws {
     let found = await sniffResult("""
     <html><body><script>
       fetch('https://cdn.example.com/show/zh.vtt').catch(function () {});
@@ -153,7 +153,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(found?.subtitles.first?.language == "zh-TW")
 }
 
-@MainActor @Test func metadataTracksAreNotOfferedAsSubtitles() async throws {
+@MainActor @Test(.oneWebViewAtATime) func metadataTracksAreNotOfferedAsSubtitles() async throws {
     let found = await sniffResult("""
     <html><body><video>
       <source src="https://cdn.example.com/show/movie.mp4">
@@ -166,7 +166,7 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
 
 /// IOS-POC-43: two sniffs at once. Playback keeps "the newest wins" — the earlier one comes back
 /// empty — while the source check, which sniffs eight sites side by side, lets both finish.
-@MainActor @Test func overlappingSniffsCancelUnlessTheyWaitTheirTurn() async throws {
+@MainActor @Test(.oneWebViewAtATime) func overlappingSniffsCancelUnlessTheyWaitTheirTurn() async throws {
     func page(_ n: Int) -> URL {
         // The stream is requested late, so the second sniff starts while the first still waits.
         let html = "<html><body><script>setTimeout(function () { var x = new XMLHttpRequest(); "

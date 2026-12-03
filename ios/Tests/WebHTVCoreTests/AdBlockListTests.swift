@@ -100,7 +100,7 @@ private func ruleCount(_ list: AdBlockList) -> Int {
 /// **Load two** blocks an unrelated host, so nothing on the page may be touched at all; that is what
 /// catches a rule matching more than the domain it names.
 @MainActor
-@Test func blocksTheAdSubresourcesWithoutTouchingThePageOrOverMatching() async throws {
+@Test(.oneWebViewAtATime) func blocksTheAdSubresourcesWithoutTouchingThePageOrOverMatching() async throws {
     let server = try LocalPages()
     defer { server.stop() }
 

@@ -31,4 +31,10 @@
   - 腳本與 lock 釘選一致；dex2class 測試通過；產物解開 56 MB，zip 17,616,746 bytes，sha256 `720bfd3c…3b88`，與 release asset digest 及 `build-manifest.txt` 相同；`libwebhtvjvm.a` 沒有參照 `pthread_jit_write_protect_np`（0）。
   - prerelease `jvm-ios-zero-c1ed06aa-webhtv.1`，tag 指向 `5176bdca`。
 - [x] commit 3：lock 填入產物 URL／bytes／SHA／commit／run，拿掉暫時觸發（之後只能從 `ios-poc` 以 `workflow_dispatch`＋`publish` 發布新版）。
-- [ ] 對 `task/W-346` dispatch `ios-sidestore-release.yml`（`dry_run=true`），確認 IPA 內有 JVM，記錄 IPA 大小。
+- [x] 乾跑：0.1.119 正式發布（run 47017326101）完成後，對 `task/W-346` `a8863797` dispatch `ios-sidestore-release.yml`（`dry_run=true`）→ run 47023020473 成功（11m41s）。
+  - Fetch the JVM runtime：`jvm-ios.zip: OK`（SHA 相符）。Check the JVM runtime is in the app：通過，java.home 29 MB、jarhost 1.0 MB，`_webhtv_jvm_start` 在 app 主程式內。
+  - 建 Release、驗 Release URL、推 `source.json`、Release summary 四步都是 skipped；Release 清單沒有新增；IPA 只上傳成 workflow artifact `dry-run-WebHTV-0.1.118-119.ipa`（保留 3 天）。
+  - **IPA 54,269,835 bytes**，0.1.119（無 JVM）為 36,848,059 bytes，**增加 17,421,776 bytes（約 +16.6 MiB，+47%）**。乾跑分支的程式比 0.1.119 舊兩個 commit（W-345、W-347），對大小影響可忽略。
+- [x] 合併候選：`merge/W-346`＝`origin/ios-poc` `2bdcd681`（0.1.119 發布後）`merge --no-ff` W-346，乾淨合併，只動 W-346 的 6 個檔；`swift test` 1,639 tests／70 suites 全過。
+- Ponytail：已跑（`e81d4cd7`），修正兩項（`5176bdca`）。
+- 開關仍預設關（W-338 的設定，本單未動）；GPL 對應原始碼說明在 `THIRD_PARTY_NOTICES.md`，隨 IPA 放在 `jarhost/`。

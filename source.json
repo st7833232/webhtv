@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.125",
+          "date": "2026-12-03",
+          "localizedDescription": "試驗功能：\n- 暫時移除「執行原版 JAR 爬蟲（試驗）」與內建的 Java 執行環境，安裝檔變小。\n\n儲存空間：\n- 曾開啟該試驗功能留下的快取，可用「清除無效檔案」清除。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.125-b126/WebHTV-0.1.125-126.ipa",
+          "size": 36862488,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.124",
           "date": "2026-12-03",
           "localizedDescription": "播放：\n- 修正切換設定時，舊設定的廣告過濾規則可能被套用到新設定的問題。\n",

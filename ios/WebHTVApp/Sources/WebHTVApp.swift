@@ -5424,7 +5424,7 @@ private struct StorageMaintenanceView: View {
             } header: {
                 Text("初始化")
             } footer: {
-                Text("刪除已存來源、觀看記錄、收藏、所有離線下載、設定、網頁登入資料、線上字幕的帳號金鑰與快取，回到剛安裝的狀態；爬蟲工具也會刪除，需要重新下載。完成後 App 會關閉，重新打開即可。")
+                Text("刪除已存來源、觀看記錄、收藏、追更清單、本機加入的站、所有離線下載、設定、網頁登入資料、線上字幕的帳號金鑰與快取，回到剛安裝的狀態；爬蟲工具也會刪除，需要重新下載。完成後 App 會關閉，重新打開即可。")
             }
             .listRowBackground(appSurface)
         }
@@ -5439,7 +5439,7 @@ private struct StorageMaintenanceView: View {
             Button("繼續", role: .destructive) { confirmingResetAgain = true }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("已存來源、觀看記錄、收藏、所有離線下載與設定都會刪除；爬蟲工具也會刪除，需要重新下載。")
+            Text("已存來源、觀看記錄、收藏、追更清單、本機加入的站、所有離線下載與設定都會刪除；爬蟲工具也會刪除，需要重新下載。")
         }
         .alert("確定要初始化？", isPresented: $confirmingResetAgain) {
             Button("初始化", role: .destructive) { Task { await reset() } }

@@ -126,6 +126,11 @@ jobs:
           test -s third_party/jvm-ios/iphoneos/lib/libwebhtvjvm.a
           test -s third_party/jvm-ios/iphoneos/Resources/lib/lib/modules
           test -s third_party/jvm-ios/iphoneos/Resources/jarhost/host.jar
+          # W-361: the notices and license texts come from this commit, not from the pinned build, so
+          # the app carries the current ones without rebuilding the JVM (the 2026-12-03 build has none).
+          rm -rf third_party/jvm-ios/iphoneos/Resources/jarhost/licenses
+          cp ios/JarRuntime/THIRD_PARTY_NOTICES.md third_party/jvm-ios/iphoneos/Resources/jarhost/
+          cp -R ios/JarRuntime/licenses third_party/jvm-ios/iphoneos/Resources/jarhost/licenses
 
       - name: Prepare CPython payload
         env:
@@ -175,7 +180,9 @@ jobs:
           set -euo pipefail
           app=build/DerivedData/Build/Products/Release-iphoneos/WebHTVApp.app
           for f in lib/lib/modules lib/conf/security/java.security jarhost/host.jar jarhost/dex2class.jar \
-                   jarhost/THIRD_PARTY_NOTICES.md; do
+                   jarhost/THIRD_PARTY_NOTICES.md jarhost/licenses/openjdk/LICENSE jarhost/licenses/GPL-3.0.txt \
+                   jarhost/licenses/libffi/LICENSE jarhost/licenses/dex2jar/LICENSE.txt jarhost/licenses/asm/LICENSE.txt \
+                   jarhost/licenses/cacerts/MPL-2.0.txt; do
             test -s "$app/$f" || { echo "::error title=JVM runtime::$f is not in the app"; exit 1; }
           done
           # grep reads all of nm's output: with pipefail, grep -q would SIGPIPE nm and fail the step.

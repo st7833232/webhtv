@@ -49,6 +49,8 @@ public final class SpiderProxyServer: @unchecked Sendable {
     private var vvc = Set<String>()
     /// W-252: the call each request (bar its range) is waiting on, while it runs on the site's serial queue.
     private var running = [String: (id: UUID, range: String?, task: Task<SpiderProxyResponse?, Never>)]()
+    private var playbackGeneration: UInt64 = 0
+    private var probePrefix = [String: (answer: SpiderProxyResponse, until: ContinuousClock.Instant)]()
     public let token = UUID().uuidString.lowercased()
 
     init() {}
@@ -86,6 +88,14 @@ public final class SpiderProxyServer: @unchecked Sendable {
     /// store. The spider that played last stays: a player may still be reading from it.
     func forgetSites() {
         lock.withLock { sites.removeAll() }
+    }
+
+    /// W-375: ends any outgoing playback's segment loop so it stops queuing behind the new episode.
+    public func beginPlaybackItem() {
+        lock.withLock {
+            playbackGeneration &+= 1
+            probePrefix.removeAll()
+        }
     }
 
     /// True for an address `serve` handed out as DASH, or one whose whole MP4 was VVC (W-262): AVPlayer
@@ -321,9 +331,15 @@ public final class SpiderProxyServer: @unchecked Sendable {
             await writer.write(head: forwarded(adapted(answer, range: nil, file: file), target: target).head, body: nil)
             return
         }
+        let generation: UInt64? = Self.downloading ? nil : lock.withLock { playbackGeneration }
         guard let window = Self.window(original),
               window.end.map({ $0 - window.start >= Self.segment }) ?? true else {
+            let probe = adaptedRange?.trimmingCharacters(in: .whitespaces).lowercased() == "bytes=0-1"
+            if probe { params["range"] = "bytes=0-\(Self.segment - 1)" }
             guard var answer = await call(target, params) else { return await writer.status(504) }
+            if probe, answer.status == 206 {
+                answer = stashProbePrefix(answer, file: file)
+            }
             // A bare 206 for part of a file whose size is known gets the Content-Range FFmpeg checks.
             if answer.status == 206, !answer.headers.keys.contains(where: { $0.lowercased() == "content-range" }),
                let window = Self.window(original), let total = lock.withLock({ totals[file] }), window.start < total {
@@ -334,9 +350,15 @@ public final class SpiderProxyServer: @unchecked Sendable {
             await writer.write(head: reply.head, body: reply.body)
             return
         }
-        let firstEnd = window.start + min(Self.segment - 1, Int64.max - window.start)
-        params["range"] = "bytes=\(window.start)-\(firstEnd)"
-        guard let first = await call(target, params) else { return await writer.status(504) }
+        let first: SpiderProxyResponse
+        if window.start == 0, let prefix = takePrefix(for: file) {
+            first = prefix
+        } else {
+            let firstEnd = window.start + min(Self.segment - 1, Int64.max - window.start)
+            params["range"] = "bytes=\(window.start)-\(firstEnd)"
+            guard let fetched = await call(target, params) else { return await writer.status(504) }
+            first = fetched
+        }
         // A 206 with no Content-Range still honoured the range when it is a whole segment long (py/哔哩.py
         // answers bare `[206, mime, body]`); unless its index says otherwise, the total is then unknown.
         let range = Self.contentRange(first.headers)
@@ -366,6 +388,7 @@ public final class SpiderProxyServer: @unchecked Sendable {
                 || (range == nil && part.body.count < Self.segment)
             guard await writer.write(head: next == window.start ? head : nil, body: part.body.prefix(wanted), more: !last),
                   !last else { break }
+            if let generation, lock.withLock({ playbackGeneration != generation }) { break }
             next += Int64(part.body.count)
             params["range"] = "bytes=\(next)-\(end.map { min(next + Self.segment - 1, $0) } ?? next + Self.segment - 1)"
             // Only a 206 starting where the stream stands continues it. Anything else ends the stream short:
@@ -423,6 +446,32 @@ public final class SpiderProxyServer: @unchecked Sendable {
             noteRangedCodec(answer, file: file, startsAtZero: Self.contentRange(answer.headers)?.start == 0)
         }
         return Self.rangedMP4(answer, range: range)
+    }
+
+    /// W-375: AVPlayer probes `/proxy` with `bytes=0-1` before opening `bytes=0-N`. Widening that probe to
+    /// one segment saves a second cold call into the spider's serial queue and inspects `moov` up front.
+    private func stashProbePrefix(_ answer: SpiderProxyResponse, file: String) -> SpiderProxyResponse {
+        let range = Self.contentRange(answer.headers)
+        guard range.map({ $0.start == 0 }) ?? (Int64(answer.body.count) == Self.segment) else { return answer }
+        noteRangedCodec(answer, file: file, startsAtZero: true)
+        if range == nil, let size = Self.sidxTotal(answer.body) { remember(size, of: file) }
+        guard answer.body.count > 2 else { return answer }
+        let until = ContinuousClock.now + .seconds(5)
+        lock.withLock {
+            if probePrefix[file] == nil, probePrefix.count >= 16 { probePrefix.removeAll() }
+            probePrefix[file] = (answer, until)
+        }
+        var two = answer
+        two.body = answer.body.prefix(2)
+        if let range { two.headers["Content-Range"] = "bytes 0-1/\(range.total)" }
+        return two
+    }
+
+    private func takePrefix(for file: String) -> SpiderProxyResponse? {
+        lock.withLock {
+            guard let entry = probePrefix.removeValue(forKey: file), entry.until > .now else { return nil }
+            return entry.answer
+        }
     }
 
     /// Some spiders return a complete MP4 even for AVPlayer's two-byte probe. Serve the requested

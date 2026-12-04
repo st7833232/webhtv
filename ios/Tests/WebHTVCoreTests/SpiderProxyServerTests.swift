@@ -294,6 +294,39 @@ struct SpiderProxyServerTests {
         #expect(!mpv("small"))
     }
 
+    // W-375: AVPlayer's `bytes=0-1` probe fetches the first 512 KB once and hands it to `bytes=0-N`,
+    // while `beginPlaybackItem` stops the outgoing episode's segment loop before its next call.
+    @Test func nativeTwoByteProbeReusesFirstSegmentAndNewItemStopsOldStream() async {
+        let server = SpiderProxyServer()
+        let total = 3 * Self.seg
+        let ep1 = Media(total: total, delay: .milliseconds(40))
+        let ep2 = Media(total: total)
+        let sink1 = Sink(), probe2 = Sink(), open2 = Sink()
+
+        async let streamingEp1: Void = server.handle(
+            .init(method: "GET", params: ["do": "py", "vid": "1", "range": "bytes=0-"], query: "do=py&vid=1"),
+            target: ep1, writer: sink1)
+        try? await Task.sleep(for: .milliseconds(20))
+        server.beginPlaybackItem()
+        await streamingEp1
+        #expect(ep1.ranges.count == 1, "outgoing episode stops after its in-flight segment")
+
+        await server.handle(
+            .init(method: "GET", params: ["do": "py", "vid": "2", "range": "bytes=0-1"], query: "do=py&vid=2"),
+            target: ep2, writer: probe2)
+        #expect(await probe2.header("Content-Range") == "bytes 0-1/\(total)")
+        #expect(await probe2.body == Media.bytes(0...1))
+        #expect(ep2.ranges == ["bytes=0-\(Self.seg - 1)"])
+
+        await server.handle(
+            .init(method: "GET", params: ["do": "py", "vid": "2", "range": "bytes=0-\(total - 1)"], query: "do=py&vid=2"),
+            target: ep2, writer: open2)
+        #expect(ep2.ranges == ["bytes=0-\(Self.seg - 1)", "bytes=\(Self.seg)-\(2 * Self.seg - 1)",
+                               "bytes=\(2 * Self.seg)-\(total - 1)"],
+                "the first 512 KB is served from the probe without asking the spider twice")
+        #expect(await open2.body.count == Int(total))
+    }
+
     @Test func aWholeMP4DoesNotOverrideIfRange() async {
         let source = SpiderProxyResponse(status: 200, mime: "video/mp4", headers: ["ETag": #""new""#], body: Media.bytes(0...99))
         let sink = Sink()

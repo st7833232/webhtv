@@ -8492,6 +8492,7 @@ struct EpisodeSteps: Equatable {
             router.giveUp(.source("無法播放：這一集的來源連續兩次回應 HTTP \(knownFailure)"))
             return
         }
+        SpiderProxyServer.shared.beginPlaybackItem()
         router.open(PlaybackLoadRequest(target: PlaybackTarget(url: content.url ?? url, headers: headers),
                                         startSeconds: start, rate: chosenRate, autoplay: autoplay,
                                         title: title, history: record), freshEngine: freshEngineOnce)
@@ -8986,6 +8987,18 @@ final class AVPlayerEngine: PlaybackEngine {
                     self.report(self.player.currentItem?.error)
                 case .readyToPlay:
                     self.checkRate()
+                    // W-375: over a spider's loopback proxy every pre-roll chunk is a serial call; once
+                    // AVPlayer has `moov` and is ready, start as MPV does while keeping mid-stream stall waits.
+                    if let item = self.player.currentItem,
+                       let asset = item.asset as? AVURLAsset,
+                       SpiderProxyServer.serves(asset.url)
+                           || (LoopbackMP4Probe.applies(to: asset.url) && !NextEpisodePrefetch.serves(asset.url)),
+                       !PlayerRouter.needsMPV(asset.url),
+                       self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
+                       !PlaybackRateSupport.needsOtherEngine(rate: self.player.defaultRate,
+                                                             canPlayFastForward: item.canPlayFastForward) {
+                        self.player.playImmediately(atRate: self.player.defaultRate)
+                    }
                     // IOS-POC-45: a reloaded item picks its own legible default; an online
                     // subtitle chosen before the reload stays the one shown.
                     if self.selectedExternalID != nil { await self.selectEmbeddedSubtitle(nil) }

@@ -4352,7 +4352,10 @@ private struct VodView: View {
             publishEpisodeSteps(flag: flag)
             // IOS-POC-15C. The session decides *when* — it holds the position, the runtime and the
             // network state; this screen decides *what*, because it holds the episode list.
-            PlaybackSession.shared.prefetchNext = { await prefetchNextEpisode(flag: flag) }
+            PlaybackSession.shared.prefetchNext = (
+                resolve: { await prefetchNextEpisode(flag: flag) },
+                publicPreviewID: { site.key == "py_hongguo" ? nextEpisode(on: flag)?.url : nil }
+            )
         } catch {
             if !(error is YouTubeStopped), await switchLine(failed: episode, on: flag, playerFailed: false) { return }
             if switching { return showSwitchFailure("「\(flag)」無法播放：\(error.localizedDescription)") }
@@ -4416,6 +4419,11 @@ private struct VodView: View {
         return true
     }
 
+    private func nextEpisode(on flag: String) -> Episode? {
+        guard let current = playingEpisode else { return nil }
+        return detail?.flags.first(where: { $0.name == flag })?.episode(after: current)
+    }
+
     /// Resolves the episode after the one playing, in the background, and keeps the result.
     ///
     /// **The same pipeline as a real play, not a copy of it.** `SourceClient.playbackURL` is the one
@@ -4426,9 +4434,7 @@ private struct VodView: View {
     /// Nothing is played, nothing is downloaded, and a failure is silent: `step(forward:)` resolves
     /// normally when the episode actually ends.
     private func prefetchNextEpisode(flag: String) async {
-        guard let current = playingEpisode,
-              let line = detail?.flags.first(where: { $0.name == flag }),
-              let next = line.episode(after: current) else { return }
+        guard let next = nextEpisode(on: flag) else { return }
         // IOS-POC-47: a downloaded next episode needs no address.
         if await OfflineDownloads.manager.completedAsset(for: offlineIdentity(next, flag: flag)) != nil { return }
         let wanted = identity(for: next, flag: flag)
@@ -6959,7 +6965,7 @@ struct EpisodeSteps: Equatable {
     ///
     /// It answers nothing: a prefetch that fails is an optimization miss, and `advance` still
     /// resolves normally when the episode actually ends.
-    var prefetchNext: (() async -> Void)?
+    var prefetchNext: (resolve: () async -> Void, publicPreviewID: () -> String?)?
 
     /// The pre-resolved next episode itself (IOS-POC-15C), held **here** since IOS-POC-15D.
     ///
@@ -7921,9 +7927,13 @@ struct EpisodeSteps: Equatable {
     /// Asks the screen that owns the episode list to resolve the next one — once per item, only
     /// when this one is stable and only when the handoff is close.
     private func prefetchNextIfDue() async {
-        guard started, let prefetchNext, let engine, engine.isLoaded else { return }
+        guard started, !prefetchRequested, let prefetchNext, let engine, engine.isLoaded else { return }
+        let position = engine.currentTime
+        let publicPreview = position < PlaybackPrefetchGate.stablePlaybackSeconds && engine.isPlaying
+            && NextEpisodeContent.isPublicPreviewTransition(from: currentAddress, headers: headers,
+                                                           to: prefetchNext.publicPreviewID())
         guard PlaybackPrefetchGate.shouldPrefetch(
-            position: engine.currentTime,
+            position: position,
             duration: engine.duration,
             // The viewer's own ending is where this episode actually hands over (IOS-POC-5S-2), so
             // it is what the lead window is measured back from.
@@ -7931,16 +7941,15 @@ struct EpisodeSteps: Equatable {
             // The network model is fed by AVPlayer alone; under MPV it would still hold the last
             // native item's verdict and could keep MPV from ever prefetching (IOS-POC-15D).
             state: engineKind == .native ? network.state : .normal,
-            // One gate, not two: "already asked on this item" is what `alreadyHolding` means, and
-            // the tested rule is the one running.
-            alreadyHolding: prefetchRequested
+            alreadyHolding: prefetchRequested,
+            confirmedPublicPreview: publicPreview
         ) else { return }
         // Set before starting: this loop ticks again in five seconds, and a slow source would
         // otherwise be asked twice.
         prefetchRequested = true
         // Not awaited (IOS-POC-15D): a resolve that sniffs can take seconds, and the sampler must
         // keep checking the viewer's ending while it runs.
-        prefetchTask = Task { await prefetchNext() }
+        prefetchTask = Task { await prefetchNext.resolve() }
     }
 
     private static func kbps(_ bits: Double) -> String {

@@ -16,6 +16,7 @@ public enum NextEpisodeContent {
     public static let masterPlaylist = "master.m3u8"
     public static let publicMP4 = "episode.mp4"
     public static let publicMP4Limit = 8 * 1024 * 1024
+    private static let publicVideoID = #"v1_[A-Za-z0-9_-]{8,128}"#
 
     public enum Skip: Error, Equatable, Sendable {
         case notHLS
@@ -61,7 +62,15 @@ public enum NextEpisodeContent {
         url.scheme == "https" && url.host?.lowercased() == "hongguoduanju.com"
             && (url.port == nil || url.port == 443) && url.user == nil && url.password == nil
             && url.query == nil
-            && url.path.range(of: #"^/video/public/v1_[A-Za-z0-9_-]{8,128}/360p\.mp4$"#, options: .regularExpression) != nil
+            && url.path.range(of: #"^/video/public/\#(publicVideoID)/360p\.mp4$"#, options: .regularExpression) != nil
+    }
+
+    /// The earlier gate only applies when the current address is public and the source has
+    /// already listed the next episode with its public web ID, not an app-only numeric ID.
+    public static func isPublicPreviewTransition(from url: URL?, headers: [String: String],
+                                                 to nextID: String?) -> Bool {
+        guard let url, let nextID, isPublicMP4(url), !OfflineRequestPolicy.isCredentialed(headers) else { return false }
+        return nextID.range(of: #"\A[0-9]+:\#(publicVideoID):[0-9]+:360P\z"#, options: .regularExpression) != nil
     }
 
     private static func publicMP4Copy(_ url: URL, headers: [String: String], into folder: URL,

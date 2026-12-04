@@ -301,6 +301,38 @@ private func poorish(variantCount: Int = 0, stalls: Int = 0) -> PlaybackNetworkS
                                                 state: .good, alreadyHolding: false))
 }
 
+@Test func aPublicHongguoPreviewCanBeReadyAtAnEarlyHandoff() {
+    let current = URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4")!
+    let nextID = "123:v1_ijklmnop:2:360P"
+    let confirmed = NextEpisodeContent.isPublicPreviewTransition(from: current, headers: [:], to: nextID)
+    #expect(confirmed)
+    let samples = [5.0, 10.0, 15.0, 20.0]
+    let first = samples.first { position in
+        PlaybackPrefetchGate.shouldPrefetch(position: position, duration: 60, endingSeconds: 0,
+                                            state: .good, alreadyHolding: false, confirmedPublicPreview: confirmed)
+    }
+    #expect(first == 10, "Leaves one sampler interval for the warmup before a tap at 15 seconds")
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 60, endingSeconds: 0,
+                                                 state: .risk, alreadyHolding: false, confirmedPublicPreview: confirmed))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 60, endingSeconds: 0,
+                                                 state: .good, alreadyHolding: true, confirmedPublicPreview: confirmed))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 180, endingSeconds: 0,
+                                                 state: .good, alreadyHolding: false, confirmedPublicPreview: confirmed))
+}
+
+@Test func onlyAnExplicitPublicPreviewPairCanStartEarlier() {
+    let current = URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4")!
+    let nextID = "123:v1_ijklmnop:2:360P"
+    for next in [nil, "123:456:2:360P", "123:v1_ijklmnop:2:1080P", nextID + ":extra"] {
+        #expect(!NextEpisodeContent.isPublicPreviewTransition(from: current, headers: [:], to: next))
+    }
+    #expect(!NextEpisodeContent.isPublicPreviewTransition(from: current, headers: ["Cookie": "test"], to: nextID))
+    for previous in [nil, URL(string: "http://127.0.0.1:9999/proxy"),
+                     URL(string: current.absoluteString + "?token=test")] {
+        #expect(!NextEpisodeContent.isPublicPreviewTransition(from: previous, headers: [:], to: nextID))
+    }
+}
+
 @Test func theNextEpisodeIsNotResolvedUntilTheHandoffIsClose() {
     // Twenty seconds into a forty-minute episode is stable, but resolving there would leave the
     // address to go stale for thirty-nine minutes.

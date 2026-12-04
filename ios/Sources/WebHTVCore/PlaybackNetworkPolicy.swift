@@ -429,10 +429,11 @@ public enum PlaybackPrefetchGate {
                                       duration: Double,
                                       endingSeconds: Double,
                                       state: PlaybackNetworkState,
-                                      alreadyHolding: Bool) -> Bool {
+                                      alreadyHolding: Bool,
+                                      confirmedPublicPreview: Bool = false) -> Bool {
         guard !alreadyHolding else { return false }
         guard duration.isFinite, duration > 0, position.isFinite else { return false }
-        guard position >= stablePlaybackSeconds else { return false }
+        guard position >= (confirmedPublicPreview ? 10 : stablePlaybackSeconds) else { return false }
         // Do not spend a source request on the next episode while this one is struggling.
         guard state >= .normal else { return false }
         let handoff = duration - max(endingSeconds, 0)

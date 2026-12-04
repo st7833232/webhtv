@@ -8993,7 +8993,8 @@ final class AVPlayerEngine: PlaybackEngine {
                        let asset = item.asset as? AVURLAsset,
                        SpiderProxyServer.serves(asset.url)
                            || (LoopbackMP4Probe.applies(to: asset.url) && !NextEpisodePrefetch.serves(asset.url)),
-                       !PlayerRouter.needsMPV(asset.url),
+                       !SpiderProxyServer.prefersMPV(asset.url),
+                       !LoopbackMP4Probe.isVVC(asset.url),
                        self.player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                        !PlaybackRateSupport.needsOtherEngine(rate: self.player.defaultRate,
                                                              canPlayFastForward: item.canPlayFastForward) {

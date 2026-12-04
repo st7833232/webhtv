@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.130",
+          "date": "2026-12-04",
+          "localizedDescription": "播放：\n- AVPlayer 透過爬蟲本機代理播放時，換下一集的起播等待縮短。\n- 本機代理的分段影片會先暖機開頭一小段，並限制 AVPlayer 的代理緩衝，換集更快。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.130-b131/WebHTV-0.1.130-131.ipa",
+          "size": 36889474,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.129",
           "date": "2026-12-04",
           "localizedDescription": "播放：\n- 按「下一集」或片尾自動播下一集時，若預先準備太慢，最多等 3 秒就改為直接載入，不再卡住。\n- 修正預先準備被取消後，偶爾讓下一集顯示無法播放或播放器關閉的問題。\n- 更正上一版說明：提早準備下一集只適用約 2 分鐘內的短集影片。\n",

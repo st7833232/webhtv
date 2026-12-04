@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.129",
+          "date": "2026-12-04",
+          "localizedDescription": "播放：\n- 按「下一集」或片尾自動播下一集時，若預先準備太慢，最多等 3 秒就改為直接載入，不再卡住。\n- 修正預先準備被取消後，偶爾讓下一集顯示無法播放或播放器關閉的問題。\n- 更正上一版說明：提早準備下一集只適用約 2 分鐘內的短集影片。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.129-b130/WebHTV-0.1.129-130.ipa",
+          "size": 36880525,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.128",
           "date": "2026-12-04",
           "localizedDescription": "播放：\n- 短集影片（約 3 分鐘內）在播放順暢時會更早預先準備下一集，切換時等待更短。\n- 從選集清單點下一集時，沿用已預先準備好的播放網址。\n- 部分新格式影片改由合適的播放器直接開啟，減少起播等待。\n- 手動點選集數時，使用這部影片自己記住的畫質。\n",

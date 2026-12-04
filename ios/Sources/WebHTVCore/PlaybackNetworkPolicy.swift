@@ -419,6 +419,15 @@ public enum PlaybackPrefetchGate {
     /// configuration publishes its TTL, so the defence is to not create the exposure.
     public static let leadSeconds: Double = 90
 
+    /// Both addresses are already known and do not carry credentials or require a spider proxy.
+    public static func isDirectTransition(from current: URL?, to next: URL?, headers: [String: String]) -> Bool {
+        guard let current, let next, !OfflineRequestPolicy.isCredentialed(headers) else { return false }
+        return [current, next].allSatisfy { url in
+            url.scheme?.lowercased() == "https" && url.user == nil && url.password == nil && url.query == nil
+                && SourceSubtitleProvider.isFetchable(url) && CMSClient.isDirectMedia(url)
+        }
+    }
+
     /// Whether the next episode may be resolved now.
     ///
     /// - `endingSeconds` is the viewer's own ending offset (IOS-POC-5S-2), because that — not the
@@ -430,10 +439,10 @@ public enum PlaybackPrefetchGate {
                                       endingSeconds: Double,
                                       state: PlaybackNetworkState,
                                       alreadyHolding: Bool,
-                                      confirmedPublicPreview: Bool = false) -> Bool {
+                                      directTransition: Bool = false) -> Bool {
         guard !alreadyHolding else { return false }
         guard duration.isFinite, duration > 0, position.isFinite else { return false }
-        guard position >= (confirmedPublicPreview ? 10 : stablePlaybackSeconds) else { return false }
+        guard position >= (directTransition ? 10 : stablePlaybackSeconds) else { return false }
         // Do not spend a source request on the next episode while this one is struggling.
         guard state >= .normal else { return false }
         let handoff = duration - max(endingSeconds, 0)

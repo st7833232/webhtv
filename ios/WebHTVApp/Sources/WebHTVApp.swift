@@ -4354,7 +4354,7 @@ private struct VodView: View {
             // network state; this screen decides *what*, because it holds the episode list.
             PlaybackSession.shared.prefetchNext = (
                 resolve: { await prefetchNextEpisode(flag: flag) },
-                publicPreviewID: { site.key == "py_hongguo" ? nextEpisode(on: flag)?.url : nil }
+                directNextURL: { site.isNativeCMS ? nextEpisode(on: flag)?.mediaURL : nil }
             )
         } catch {
             if !(error is YouTubeStopped), await switchLine(failed: episode, on: flag, playerFailed: false) { return }
@@ -6965,7 +6965,7 @@ struct EpisodeSteps: Equatable {
     ///
     /// It answers nothing: a prefetch that fails is an optimization miss, and `advance` still
     /// resolves normally when the episode actually ends.
-    var prefetchNext: (resolve: () async -> Void, publicPreviewID: () -> String?)?
+    var prefetchNext: (resolve: () async -> Void, directNextURL: () -> URL?)?
 
     /// The pre-resolved next episode itself (IOS-POC-15C), held **here** since IOS-POC-15D.
     ///
@@ -7927,11 +7927,11 @@ struct EpisodeSteps: Equatable {
     /// Asks the screen that owns the episode list to resolve the next one — once per item, only
     /// when this one is stable and only when the handoff is close.
     private func prefetchNextIfDue() async {
-        guard started, !prefetchRequested, let prefetchNext, let engine, engine.isLoaded else { return }
+        guard started, let prefetchNext, let engine, engine.isLoaded else { return }
         let position = engine.currentTime
-        let publicPreview = position < PlaybackPrefetchGate.stablePlaybackSeconds && engine.isPlaying
-            && NextEpisodeContent.isPublicPreviewTransition(from: currentAddress, headers: headers,
-                                                           to: prefetchNext.publicPreviewID())
+        let directTransition = position < PlaybackPrefetchGate.stablePlaybackSeconds && engine.isPlaying
+            && PlaybackPrefetchGate.isDirectTransition(from: currentAddress, to: prefetchNext.directNextURL(),
+                                                       headers: headers)
         guard PlaybackPrefetchGate.shouldPrefetch(
             position: position,
             duration: engine.duration,
@@ -7942,7 +7942,7 @@ struct EpisodeSteps: Equatable {
             // native item's verdict and could keep MPV from ever prefetching (IOS-POC-15D).
             state: engineKind == .native ? network.state : .normal,
             alreadyHolding: prefetchRequested,
-            confirmedPublicPreview: publicPreview
+            directTransition: directTransition
         ) else { return }
         // Set before starting: this loop ticks again in five seconds, and a slow source would
         // otherwise be asked twice.

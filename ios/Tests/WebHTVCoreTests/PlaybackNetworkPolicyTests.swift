@@ -301,36 +301,39 @@ private func poorish(variantCount: Int = 0, stalls: Int = 0) -> PlaybackNetworkS
                                                 state: .good, alreadyHolding: false))
 }
 
-@Test func aPublicHongguoPreviewCanBeReadyAtAnEarlyHandoff() {
-    let current = URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4")!
-    let nextID = "123:v1_ijklmnop:2:360P"
-    let confirmed = NextEpisodeContent.isPublicPreviewTransition(from: current, headers: [:], to: nextID)
+@Test(arguments: ["video.example.com", "cdn.example.net"])
+func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
+    let current = URL(string: "https://\(host)/1080p/episode-1.m3u8")!
+    let next = URL(string: "https://\(host)/1080p/episode-2.m3u8")!
+    let confirmed = PlaybackPrefetchGate.isDirectTransition(from: current, to: next, headers: [:])
     #expect(confirmed)
     let samples = [5.0, 10.0, 15.0, 20.0]
     let first = samples.first { position in
         PlaybackPrefetchGate.shouldPrefetch(position: position, duration: 60, endingSeconds: 0,
-                                            state: .good, alreadyHolding: false, confirmedPublicPreview: confirmed)
+                                            state: .good, alreadyHolding: false, directTransition: confirmed)
     }
     #expect(first == 10, "Leaves one sampler interval for the warmup before a tap at 15 seconds")
     #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 60, endingSeconds: 0,
-                                                 state: .risk, alreadyHolding: false, confirmedPublicPreview: confirmed))
+                                                 state: .risk, alreadyHolding: false, directTransition: confirmed))
     #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 60, endingSeconds: 0,
-                                                 state: .good, alreadyHolding: true, confirmedPublicPreview: confirmed))
+                                                 state: .good, alreadyHolding: true, directTransition: confirmed))
     #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 180, endingSeconds: 0,
-                                                 state: .good, alreadyHolding: false, confirmedPublicPreview: confirmed))
+                                                 state: .good, alreadyHolding: false, directTransition: confirmed))
 }
 
-@Test func onlyAnExplicitPublicPreviewPairCanStartEarlier() {
-    let current = URL(string: "https://hongguoduanju.com/video/public/v1_abcdefgh/360p.mp4")!
-    let nextID = "123:v1_ijklmnop:2:360P"
-    for next in [nil, "123:456:2:360P", "123:v1_ijklmnop:2:1080P", nextID + ":extra"] {
-        #expect(!NextEpisodeContent.isPublicPreviewTransition(from: current, headers: [:], to: next))
+@Test func onlyDirectMediaWithoutCredentialsCanStartEarlier() {
+    let current = URL(string: "https://video.example.com/1080p/episode-1.mp4")!
+    let next = URL(string: "https://cdn.example.net/1080p/episode-2.mp4")!
+    for address in [nil, "123:v1_ijklmnop:2:360P", "https://127.1/episode-2.mp4",
+                    "https://[::1]/episode-2.mp4", "https://cdn.example.net/embed/2",
+                    "https://user:pass@cdn.example.net/episode-2.mp4", next.absoluteString + "?token=test"] {
+        #expect(!PlaybackPrefetchGate.isDirectTransition(from: current, to: address.flatMap(URL.init(string:)), headers: [:]))
     }
-    #expect(!NextEpisodeContent.isPublicPreviewTransition(from: current, headers: ["Cookie": "test"], to: nextID))
-    for previous in [nil, URL(string: "http://127.0.0.1:9999/proxy"),
-                     URL(string: current.absoluteString + "?token=test")] {
-        #expect(!NextEpisodeContent.isPublicPreviewTransition(from: previous, headers: [:], to: nextID))
-    }
+    #expect(!PlaybackPrefetchGate.isDirectTransition(from: current, to: next, headers: ["Cookie": "test"]))
+    #expect(!PlaybackPrefetchGate.isDirectTransition(from: nil, to: next, headers: [:]))
+    #expect(!PlaybackPrefetchGate.isDirectTransition(from: URL(string: "https://localhost/episode-1.mp4"),
+                                                     to: next, headers: [:]))
+    #expect(PlaybackPrefetchGate.isDirectTransition(from: current, to: next, headers: ["Referer": "https://example.com"]))
 }
 
 @Test func theNextEpisodeIsNotResolvedUntilTheHandoffIsClose() {

@@ -15,7 +15,7 @@ W-372（`2c8660dd`）在 `PlaybackSession.stepEpisode` 加了 `if forward { awai
   - 預解析在上限內完成（成功或失敗），就立刻結束等待。
   - 超過上限就取消預解析，回答「沒完成」。
   - 不等被取消的工作真的停下來，因為爬蟲不一定會響應取消。這和 `AggregateSearch.race` 不用 task group 的理由相同。
-- `stepEpisode` 改呼叫 `awaitPrefetch(prefetchTask)`。超過上限時，`start(_:flag:usingPrefetch:)` 的 `take` 拿不到東西，就照原本流程立即做即時解析。所以總等待最多是 3 秒加上原本的即時解析時間。
+- `stepEpisode` 改呼叫 `awaitPrefetch(prefetchTask)`。超過上限時，`start(_:flag:usingPrefetch:)` 的 `take` 拿不到東西，就照原本流程立即做即時解析。所以「下一集」本身最多等 3 秒，之後就開始即時解析。但爬蟲站例外，見文末第三個提交的「限制」。
 - `prefetchNextEpisode`：解析回來後、以及 `catch` 裡，先檢查 `Task.isCancelled`。被取消的預解析不寫 `store`，也不寫 `failed()`。這樣晚到的結果不會被當成命中，也不會把下一集剛開始的預解析標成失敗（`failed()` 會清掉目前的 `resolving`）。
 
 **為什麼是 3 秒：**
@@ -70,3 +70,31 @@ revert 本單一提交，就會回到 W-372 沒有上限的等待。
 - Ponytail 審查（第二個提交）：沒有必修項目。已核對兩條路徑：
   - `advance` 走 `step(forward: true)`，再到 `start(usingPrefetch: true)`；逾時後 `take` 拿不到東西，改走即時解析。
   - 內嵌播放清單路徑不會建立預解析，所以等待立即結束。
+
+## 第三個提交：已取消的預解析不得搶走即時解析的嗅探（reviewer-2 #10605 退回）
+
+reviewer-2 指出：3 秒上限到時呼叫的 `prefetch.cancel()` 並不會讓工作停下。`MediaSniffer.sniffResult` 一進來就先 `newest += 1`，接著 `collector?.cancel()`，到很後面才檢查是否已取消。如果被取消的預解析在即時解析開始之後才進入嗅探，會發生：
+- 它會被算成「最新的嗅探」，取消即時解析正在跑的嗅探。
+- 按「下一集」時會顯示「下一集無法播放」。
+- 片尾自動下一集時 `advance` 失敗，直接關閉播放器。
+- W-374 之前兩條路徑都會等預解析跑完，所以這是本單造成的回歸。
+
+修正（`ios/Sources/WebHTVCore/MediaSniffer.swift`）：`sniffResult` 在 `newest += 1` 之前、以及 `contentRules()` 編譯完之後，各檢查一次 `Task.isCancelled`，已取消就回 nil，不佔位、不取消別人。已放棄的呼叫者（IOS-POC-56 的語意）本來就不需要結果，所以其他呼叫端不受影響。程式內其他「新的取代舊的」機制只有離線下載的 generation，不在解析路徑上。
+
+測試：`MediaSnifferTests.aCancelledSniffNeverReplacesTheOneRunning`（`.oneWebViewAtATime`）。
+- 情境：一個嗅探正在跑，另一個在進入嗅探前已被取消。
+- 預期：被取消的那個回 nil，正在跑的那個仍拿到自己的串流。
+- 把 `MediaSniffer.swift` 暫時還原成修正前，這個測試會失敗（正在跑的嗅探被取消）；套用修正後通過。
+
+驗證：
+- L3：`swift test --package-path ios --jobs 5` 共 1,658 項、69 個套件通過。
+- L3：ARM64 Debug Simulator `xcodebuild` BUILD SUCCEEDED。
+- L5 未實測。
+
+**限制（Ponytail 審查發現，更正上文）：**
+- PY 和 JS 爬蟲每個站各有一條串行佇列（`PythonSpiderRuntime` 的 `webhtv.python.<siteKey>`、`JavaScriptSpiderRuntime` 的 `webhtv.spider.<name>`），Python 的呼叫無法從外部中止。
+- 所以爬蟲站的預解析如果卡在 `playerContent` 裡，取消之後，同站的即時解析仍要排在它後面。總時間會是：3 秒，加上卡住的呼叫剩下的時間，再加上即時解析。
+- 這和 W-374 之前「等它跑完、失敗再即時解析」相同，沒有更慢。原生 CMS、直連等不經爬蟲佇列的來源，才有「3 秒後立即即時解析」的效果。
+- 要真正縮短，需要讓爬蟲呼叫可以逾時或中止，屬於另一個範圍，本單不處理。
+
+Ponytail 審查（第三個提交）：程式沒有必修項目。上面這項文件說法過頭的問題已更正。

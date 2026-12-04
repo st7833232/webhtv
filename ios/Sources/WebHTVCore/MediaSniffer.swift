@@ -272,6 +272,10 @@ public final class MediaSniffer {
             return MediaSniffResult(mediaURL: embedded)
         }
 
+        // W-374: a caller that has already given up — a prefetch that 下一集 or the end-of-episode
+        // handoff cut off, still running on — must not take the place of the sniff running now,
+        // which is likely the live resolve that replaced it. Checked again after the compile below.
+        if Task.isCancelled { return nil }
         let queued = Self.waitsForTurn.get()
         if !queued {
             newest += 1
@@ -279,6 +283,7 @@ public final class MediaSniffer {
         }
         let turn = newest
         let rules = await contentRules()
+        if Task.isCancelled { return nil }
         // W-356: a newer sniff that started while this one waited on the compile replaces it, as it
         // would have replaced a running one. Numbered before the wait, so the one called last wins
         // whichever compile is answered first; and what took its place during the wait — a queued

@@ -196,6 +196,25 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     #expect(queued?.absoluteString == stream(4))
 }
 
+/// W-374: a sniff whose caller has already given up — a prefetch cut off by 下一集, whose spider
+/// only reaches the sniffer afterwards — must not replace the live resolve's sniff running now. It
+/// did: "the newest wins" counted it, cancelled the running one, and the episode failed to play.
+@MainActor @Test(.oneWebViewAtATime) func aCancelledSniffNeverReplacesTheOneRunning() async throws {
+    func page(_ n: Int, after milliseconds: Int) -> URL {
+        let html = "<html><body><script>setTimeout(function () { var x = new XMLHttpRequest(); "
+            + "x.open('GET', 'https://cdn.example.com/\(n)/index.m3u8'); }, \(milliseconds));</script></body></html>"
+        return URL(string: "data:text/html;charset=utf-8;base64,\(Data(html.utf8).base64EncodedString())")!
+    }
+    let sniffer = MediaSniffer()
+    let running = Task { await sniffer.sniff(page: page(1, after: 1000), timeout: .seconds(6)) }
+    try await Task.sleep(for: .milliseconds(100))
+    // Cancelled before it reaches the sniffer, as the cut-off prefetch is.
+    let abandoned = Task { await sniffer.sniff(page: page(2, after: 300), timeout: .seconds(6)) }
+    abandoned.cancel()
+    #expect(await abandoned.value == nil)
+    #expect(await running.value?.absoluteString == "https://cdn.example.com/1/index.m3u8")
+}
+
 /// W-356: the newest sniff wins while the ad rules are still compiling. The check for a sniff in
 /// flight came before that compile and the sniff took its place only after it, so two sniffs started
 /// together both ran, and the older one came back with its own stream.

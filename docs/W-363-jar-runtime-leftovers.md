@@ -1,5 +1,7 @@
 # W-363 清除無效檔案：JAR 執行環境留下的檔案
 
+> **已調整（W-365，2026-12-04）**：JVM 從 0.1.126 起回到公開版，`Caches/jar-runtime` 又是使用中的 JAR 快取，改列入 `cachesKeep`，「清除無效檔案」不再列它。JVM 在 tmp 留下的過期檔照舊清除。測試改名為 `theJarRuntimesCacheStaysAndItsStaleTempFilesGo`。
+
 > herdr 工單 W-363（claude-dev），來自 W-362 審查的 nit。分支 `task/W-363`，以 `task/W-362` 的 `1fbeb05f` 為底，未推送。
 
 ## 結論：目前的規則已經會清，不必改產品程式

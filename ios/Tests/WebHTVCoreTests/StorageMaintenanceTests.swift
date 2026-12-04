@@ -102,10 +102,11 @@ struct StorageMaintenanceTests {
         #expect(FileManager.default.fileExists(atPath: locations.temporary.appendingPathComponent("fresh.tmp").path))
     }
 
-    /// W-363, changed by W-365: Caches/jar-runtime is the JAR spiders' cache again (the JARs, the converted
-    /// classes, the spiders' files and prefs) and is kept like python-spider. The JVM's stale files in tmp
-    /// are still listed and removed, and what no list names in Application Support is still kept (W-348).
-    @Test func theJarRuntimesCacheStaysAndItsStaleTempFilesGo() throws {
+    /// W-363: 0.1.120–0.1.124 ran original JARs when the switch was on (W-338, removed by W-362). What
+    /// they wrote — Caches/jar-runtime (the JARs, the converted classes, the spiders' files and prefs)
+    /// and the JVM's own files in tmp — is listed and removed; what no list names in Application
+    /// Support is still kept (W-348).
+    @Test func theJarRuntimesLeftoversGoAndUnknownStoresStay() throws {
         let locations = try scratch()
         let runtime = locations.caches.appendingPathComponent("jar-runtime")
         for path in ["jars/0123abcd.jar", "data/classes/0123abcd/index.json", "data/files/x", "data/cache/y",
@@ -120,9 +121,10 @@ struct StorageMaintenanceTests {
 
         let items = StorageMaintenance.invalidItems(in: locations, keepConfigFiles: [], bundleIdentifier: Self.bundle,
                                                     downloadsIdle: true)
-        #expect(Set(items.map(\.url.standardizedFileURL.path)) == Set([jvmTemp.standardizedFileURL.path]))
+        #expect(Set(items.map(\.url.standardizedFileURL.path)) == Set([runtime, jvmTemp].map(\.standardizedFileURL.path)))
+        #expect(items.first { $0.url.lastPathComponent == "jar-runtime" }?.reason == .unknown)
         #expect(StorageMaintenance.remove(items) > 0)
-        #expect(FileManager.default.fileExists(atPath: runtime.appendingPathComponent("jars/0123abcd.jar").path))
+        #expect(!FileManager.default.fileExists(atPath: runtime.path))
         #expect(!FileManager.default.fileExists(atPath: jvmTemp.path))
         #expect(FileManager.default.fileExists(atPath: unknownStore.path))
     }

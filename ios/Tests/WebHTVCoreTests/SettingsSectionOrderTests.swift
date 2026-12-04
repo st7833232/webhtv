@@ -12,7 +12,7 @@ private func freshDefaults() -> UserDefaults {
 @Test func nothingStoredIsTodaysOrder() {
     // A viewer who never reordered must see exactly the 0.1.122 page.
     #expect(SettingsSectionOrder(defaults: freshDefaults()).sections == [
-        .appearance, .player, .speed, .contentSource, .savedSources, .configSource, .adSkip, .youtube, .jarRuntime,
+        .appearance, .player, .speed, .contentSource, .savedSources, .configSource, .adSkip, .youtube,
         .translation, .offline, .storage, .subtitles, .developer, .spiderTool,
     ])
 }
@@ -45,17 +45,16 @@ private func freshDefaults() -> UserDefaults {
     #expect(Set(order).count == order.count)
 }
 
-/// W-365: 0.1.125 had no JAR runtime and stored the order without `jarRuntime`. With the runtime back,
-/// that order holds and the section returns to its default place, right after `youtube`.
-@Test func anOrderSavedWithoutTheJarRuntimeSectionGetsItBackAfterYouTube() {
+/// W-362: 0.1.123 and 0.1.124 stored `jarRuntime` with the order. After the JAR runtime is gone that order
+/// still holds, without the section.
+@Test func anOrderSavedWithTheJarRuntimeSectionStillHolds() {
     let defaults = freshDefaults()
-    let saved = ["spiderTool", "appearance", "player", "speed", "contentSource", "savedSources", "configSource",
-                 "adSkip", "youtube", "translation", "offline", "storage", "subtitles", "developer"]
+    let saved = ["spiderTool", "jarRuntime", "appearance", "player", "speed", "contentSource", "savedSources",
+                 "configSource", "adSkip", "youtube", "translation", "offline", "storage", "subtitles", "developer"]
     defaults.set(saved, forKey: SettingsSectionOrder.key)
     let sections = SettingsSectionOrder(defaults: defaults).sections
-    var expected = saved
-    expected.insert("jarRuntime", at: saved.firstIndex(of: "youtube")! + 1)
-    #expect(sections.map(\.rawValue) == expected)
+    #expect(sections.map(\.rawValue) == saved.filter { $0 != "jarRuntime" })
+    #expect(sections.count == SettingsSection.allCases.count)
 }
 
 @Test func resetGoesBackToTodaysOrder() {

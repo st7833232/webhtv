@@ -39,8 +39,3 @@ ios/.swiftpm/
 # The CPython iOS payload: fetched by scripts/fetch_python_ios.sh, pinned by
 # third_party/python-ios-lock.json. Upstream release asset, so it is not committed (IOS-POC-7E).
 third_party/python-ios/
-
-# W-338: the embedded JVM built and packaged by ios/JarRuntime/build/*.sh (not committed).
-third_party/jvm-ios/
-# ...but those scripts and the OpenJDK patch are source (GPL corresponding source for the IPA).
-!ios/JarRuntime/build/

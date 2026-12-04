@@ -1,3 +1,0 @@
-// W-338: pulls in the embedded JVM only when ios/JarRuntime/build/package-runtime.sh has run.
-// Without it (CI, other machines) the app builds exactly as before and JarBoot is a no-op.
-#include? "../../third_party/jvm-ios/jvm.xcconfig"

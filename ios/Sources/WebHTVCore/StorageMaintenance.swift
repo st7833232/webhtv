@@ -71,9 +71,8 @@ public enum StorageMaintenance {
     /// above costs some disk, never the viewer's data.
     static let supportLeftovers: Set<String> = ["openhongguo"]
     /// Caches entries kept: the spider caches (rebuildable, kept by the viewer's choice), the
-    /// system's own folders, WebKit's. W-365: `jar-runtime` is the JAR spiders' cache (W-338: the
-    /// JARs, their converted classes, the spiders' files and prefs), in use again from 0.1.126.
-    static let cachesKeep: Set<String> = ["python-spider", "jar-runtime", "WebKit", "Snapshots"]
+    /// system's own folders, WebKit's.
+    static let cachesKeep: Set<String> = ["python-spider", "WebKit", "Snapshots"]
     /// Caches entries that are only ever leftovers.
     static let cachesLeftovers: Set<String> = ["python-selfcheck-cache"]
     /// The background download session's own folder under Caches.

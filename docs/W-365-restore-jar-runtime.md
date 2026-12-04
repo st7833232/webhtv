@@ -31,4 +31,17 @@ W-361 文件列的不相容兩項（HotSpot 的 GPL-2.0-only 檔案靜態連進 
 
 ## 驗證
 
-（見下方）
+- `swift test`（合併候選 `960ee44b`）：1,652 tests／70 suites 全過。
+- 本機原樣執行 release workflow 的步驟：
+  - 「Fetch the JVM runtime」：下載固定版 ZIP、SHA 相符、覆蓋授權檔。
+  - 「Build unsigned device app」：建置成功。
+  - 「Check the JVM runtime is in the app」：通過。
+  - App 內有 JVM：java.home 29 MB，`_webhtv_jvm_start` 符號 1 筆。
+  - `jarhost/licenses/` 19 份，與 repo 逐位元相同；`THIRD_PARTY_NOTICES.md` 也相同。
+- 「清除無效檔案」不列 jar-runtime：`StorageMaintenanceTests.theJarRuntimesCacheStaysAndItsStaleTempFilesGo` 通過（JAR 保留、tmp 過期檔清除）。
+- 設定排序：`anOrderSavedWithoutTheJarRuntimeSectionGetsItBackAfterYouTube` 通過。
+- **Simulator 驗收改由 Manager 決定（#10358）**：不重建 Simulator 版 JVM。
+  - 理由：反轉後的程式路徑與已發佈 0.1.120～0.1.124 的 `3708fcda` 完全相同（0 行差異）；JAR 開關與 Java 自我檢查已在那幾版的真機版發過。
+  - 驗收改為：全套 `swift test`、本機原樣 release 步驟確認 IPA 內有 JVM 與 19 份授權檔、0 差異比對、jar-runtime 保留測試。上面四項都已通過。
+  - 沒拍設定頁截圖：JAR 開關只在內含 JVM 的建置顯示（`#if WEBHTV_JVM`），而固定版 JVM ZIP 只有 iphoneos，Simulator 建置沒有 JVM，看不到開關。
+  - `~/.cache/w338`（W-338 的本機 JDK 建置）已不在，原本開始重建 Simulator 版 JVM，照上述決定中止，未完成的下載已刪除。

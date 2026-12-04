@@ -574,3 +574,19 @@ func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
     #expect(waited >= .milliseconds(200) && waited < .seconds(5))
     #expect(prefetch.isCancelled)
 }
+
+@Test func afterACutOffTheHandoffResolvesLiveAndTheLateAnswerIsDropped() {
+    // Both 下一集 and the end-of-episode handoff rely on this once `awaitPrefetch` gives up: `take`
+    // finds nothing (so they resolve live) and clears the resolve, so the cancelled prefetch's late
+    // answer lands nowhere and is not a hit for anything.
+    let next = PlaybackTargetIdentity(configID: "c", siteID: "s", vodId: "v", flag: "f", episodeURL: "e2", quality: "")
+    var prefetch = PlaybackTargetPrefetch()
+    let began = prefetch.beginResolving(for: next)
+    #expect(began)
+    let taken = prefetch.take(matching: next)
+    #expect(taken == nil)
+    prefetch.store(NextPlaybackTarget(identity: next, target: PlaybackTarget(url: URL(string: "https://a/2.mp4")!),
+                                      episodeName: "2"))
+    #expect(!prefetch.isHolding)
+    #expect(prefetch.miss(for: next) == .notRequested)
+}

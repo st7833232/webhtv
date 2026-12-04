@@ -8386,8 +8386,9 @@ struct EpisodeSteps: Equatable {
             // the sniffer runs one page at a time and cancels the older one, which is the handoff's.
             prefetchRequested = true
             // And one already running is waited for: a second resolve of the same episode would
-            // have its sniff cancelled by, or cancel, the first one's.
-            await prefetchTask?.value
+            // have its sniff cancelled by, or cancel, the first one's. W-374: for a short while only —
+            // past it the prefetch is cancelled, and the live resolve's sniff replaces its page.
+            _ = await PlaybackPrefetchGate.awaitPrefetch(prefetchTask)
             // An inline playlist knows its own next item. This is the WebHome bridge's path and is
             // unchanged.
             if items.indices.contains(index + 1) { start(at: index + 1); return }

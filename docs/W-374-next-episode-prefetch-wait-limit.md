@@ -27,7 +27,7 @@ W-372（`2c8660dd`）在 `PlaybackSession.stepEpisode` 加了 `if forward { awai
 範圍：只改「下一集」按鈕的等待。下列都不動：
 - 預載條件（20／10 秒門檻、90 秒窗口、直連與健康短集條件）。
 - 任何站點或解密線。
-- 片尾自動下一集（`finished()` 的 `await prefetchTask?.value`）。這個等待早在 IOS-POC-15D 就有，不是 W-372 新增的，也不在本單範圍，另外回報給 Manager。
+- 片尾自動下一集（`finished()`）在第一個提交時沒動，後來依 Manager #10591 由第二個提交處理，見文末。
 
 ## 驗證
 
@@ -56,3 +56,17 @@ revert 本單一提交，就會回到 W-372 沒有上限的等待。
 - `awaitPrefetch` 和 `AggregateSearch.race`／`FirstRace` 是相似的寫法，但回傳型別不同。合併需要改到聚合搜尋，超出本單範圍。
 - 等待的計時器在預解析提早完成後，仍會睡滿 3 秒才結束，無害。
 - App 端的 `Task.isCancelled` 防護沒有單元測試，因為 App 沒有測試目標，只用編譯驗證。
+
+## 第二個提交：片尾自動下一集也套用上限（Manager #10591）
+
+`PlaybackSession.finished()` 的 `await prefetchTask?.value` 是 IOS-POC-15D 就有的等待，同樣沒有上限：片尾預解析卡住時，自動下一集會停在當集結尾，等到來源自己逾時。改成同一個 `awaitPrefetch(prefetchTask)`，超過 3 秒就取消預解析，接著照原流程（`advance` → `step(forward:)` → `start`）即時解析。
+
+- 原本等待的用意是避免同一集的兩個解析互相取消對方的嗅探。超過上限時預解析已被取消，即時解析開始新的嗅探頁面時會取代舊的，不會反過來被舊的取消。
+- WebHome 內嵌播放清單（`items`）的路徑也會經過這個等待。這條路徑不會建立預解析，`prefetchTask` 是 nil，會立刻結束，行為不變。
+- 測試：`afterACutOffTheHandoffResolvesLiveAndTheLateAnswerIsDropped`。等待逾時後，`take` 拿不到東西，所以會改走即時解析，同時清掉 `resolving`。被取消的預解析晚到的 `store` 不會留下任何東西，也不會變成命中。這是「下一集」和片尾自動下一集共同依賴的狀態約定。
+- L3：`swift test --package-path ios --jobs 5` 共 1,657 項、69 個套件通過。
+- L3：ARM64 Debug Simulator `xcodebuild` BUILD SUCCEEDED。
+- L5 未實測。
+- Ponytail 審查（第二個提交）：沒有必修項目。已核對兩條路徑：
+  - `advance` 走 `step(forward: true)`，再到 `start(usingPrefetch: true)`；逾時後 `take` 拿不到東西，改走即時解析。
+  - 內嵌播放清單路徑不會建立預解析，所以等待立即結束。

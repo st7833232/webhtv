@@ -14,6 +14,12 @@
  * limitations under the License.
  */
 
+/*
+ * Modified for WebHTV (W-338, from AOSP platform/libcore main as of 2026-12-01): the Android-only
+ * annotations (UnsupportedAppUsage, SystemApi, libcore NonNull/Nullable) and their imports are
+ * removed. Nothing else is changed.
+ */
+
 package org.json;
 
 import java.lang.reflect.Array;

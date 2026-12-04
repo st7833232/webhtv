@@ -51,6 +51,8 @@ CLASSES="$WORK/host-classes"; rm -rf "$CLASSES" && mkdir -p "$CLASSES"
 "$BOOT/bin/javac" --release 8 -Xlint:-options -encoding UTF-8 -d "$CLASSES" $(find "$REPO/ios/JarRuntime/host/src" -name '*.java')
 "$BOOT/bin/jar" --create --file "$OUT/Resources/jarhost/host.jar" -C "$CLASSES" .
 cp "$REPO/ios/JarRuntime/THIRD_PARTY_NOTICES.md" "$OUT/Resources/jarhost/"
+# W-361: the full license texts and notices the table above names.
+cp -R "$REPO/ios/JarRuntime/licenses" "$OUT/Resources/jarhost/licenses"
 # The allow-listed sample, for the settings self-check on a device (no network needed).
 cp "$REPO/ios/JarRuntime/sample/w338-sample.jar" "$OUT/Resources/jarhost/"
 # The DEX converter (W-339) and its runtime libraries join the class path when built

@@ -128,7 +128,9 @@ jobs:
           for f in lib/libwebhtvjvm.a Resources/lib/lib/modules Resources/lib/conf/security/java.security \
                    Resources/lib/lib/security/cacerts Resources/lib/lib/tzdb.dat Resources/jarhost/host.jar \
                    Resources/jarhost/THIRD_PARTY_NOTICES.md Resources/jarhost/w338-sample.jar \
-                   Resources/jarhost/dex2class.jar Resources/jarhost/dex-translator-2.4.39.jar; do
+                   Resources/jarhost/dex2class.jar Resources/jarhost/dex-translator-2.4.39.jar \
+                   Resources/jarhost/licenses/openjdk/LICENSE Resources/jarhost/licenses/GPL-3.0.txt \
+                   Resources/jarhost/licenses/libffi/LICENSE Resources/jarhost/licenses/cacerts/MPL-2.0.txt; do
             test -s "$dir/$f" || { echo "::error title=Package::missing $dir/$f"; exit 1; }
           done
           test -s third_party/jvm-ios/jvm.xcconfig

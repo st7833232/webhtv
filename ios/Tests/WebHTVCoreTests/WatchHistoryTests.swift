@@ -648,3 +648,17 @@ private func watched(_ vodId: String, on sourceID: String?) -> WatchHistory {
     #expect(stored.measured(position: 60_000, duration: 217_900, started: false)?.position == 60_000)
     #expect(stored.measured(position: 0, duration: 217_900, started: true) == nil)
 }
+
+// W-372 F1: the player keeps the last title's record after it closes. Opening another title's episode from
+// its detail page must not inherit that title's quality — only its own.
+@Test func anEpisodeOpensAtItsOwnTitlesQualityNotTheLastPlayedOnes() {
+    let other = record("A", quality: "1080P")
+    let mine = record("B", quality: "720P")
+    // Another title last played; this one remembers 720P, or nothing.
+    #expect(WatchHistory.preferredQuality(forKey: mine.key, playing: other, stored: mine) == "720P")
+    #expect(WatchHistory.preferredQuality(forKey: mine.key, playing: other, stored: nil) == "")
+    // The last title had no quality menu: this one's remembered quality still applies.
+    #expect(WatchHistory.preferredQuality(forKey: mine.key, playing: record("A"), stored: mine) == "720P")
+    // This title is the one in the player: its live choice, not yet saved, wins.
+    #expect(WatchHistory.preferredQuality(forKey: mine.key, playing: record("B", quality: "480P"), stored: mine) == "480P")
+}

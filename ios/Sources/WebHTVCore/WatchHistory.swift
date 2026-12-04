@@ -275,6 +275,16 @@ public struct WatchHistory: Codable, Sendable, Equatable, Identifiable {
     }
 }
 
+extension WatchHistory {
+    /// The quality to open a title at: the player's live record only when it is this title's (it carries
+    /// a choice not yet saved), otherwise this title's stored one. The live record is whatever played
+    /// last and is not cleared on close, so another title's must never leak in (W-372 F1).
+    public static func preferredQuality(forKey key: String, playing: WatchHistory?, stored: WatchHistory?) -> String {
+        if let playing, playing.key == key { return playing.quality }
+        return stored?.quality ?? ""
+    }
+}
+
 /// The watch history on disk: one JSON file, rewritten whole.
 ///
 /// **Why a file and not a database.** A few hundred records do not pay for SwiftData or a schema to

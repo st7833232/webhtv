@@ -4350,7 +4350,9 @@ private struct VodView: View {
                                             artwork: summary.picture, history: record)
             } else if let target {
                 // The quality the viewer last watched at outranks the source's default (D8, R6).
-                let preferred = PlaybackSession.shared.record?.quality ?? watched?.quality ?? ""
+                let preferred = WatchHistory.preferredQuality(
+                    forKey: historyKey, playing: PlaybackSession.shared.record,
+                    stored: await WatchHistoryStore.shared.record(forKey: historyKey))
                 PlaybackSession.shared.open(
                     target, preferredQuality: preferred,
                     title: "\(summary.name) \(episode.name)",

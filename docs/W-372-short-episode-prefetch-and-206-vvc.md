@@ -34,3 +34,22 @@
 
 1. `ios/WebHTVApp/Sources/WebHTVApp.swift:L4298`: `yagni:` `play(_:flag:switching:)` 新增的 `usingPrefetch: Bool = true` 參數無任何呼叫端傳入 `false`（預載失敗重試走 `start(..., usingPrefetch: false)`）。已移除該參數與多餘條件分支（`net: -3 lines`）。
 2. 收斂後複查：`Lean already. Ship.`
+
+## 推送後補審 F1 修正（畫質沿用上一部片，2026-12-04）
+
+reviewer-2 推送後補審（`artifacts/w372-postpush-review-reviewer2.md` F1）指出：`start()` 選畫質時用 `PlaybackSession.shared.record?.quality ?? watched?.quality`。`PlaybackSession.record` 關閉播放器後不會清掉，而 `WatchHistory.quality` 是非 optional 的 `String`，`??` 永遠不會退回本片紀錄。所以在任何一部片的詳情頁手動點集，都會沿用 App 這次啟動後最後播放那部片的畫質；如果那部片沒有畫質選單，本片記住的畫質還會完全失效。
+
+- 修法：新增 `WatchHistory.preferredQuality(forKey:playing:stored:)`（`ios/Sources/WebHTVCore/WatchHistory.swift`）。只有播放器目前的紀錄就是本片（`key == historyKey`）時才用它的畫質，因為它可能帶著還沒存檔的畫質選擇，這也保留了 W-372 讀即時紀錄的用意。否則改讀 `WatchHistoryStore.shared.record(forKey: historyKey)`，和 `step()` 下一集的做法一致。`start()` 改呼叫這個函式。
+- 測試：`WatchHistoryTests.anEpisodeOpensAtItsOwnTitlesQualityNotTheLastPlayedOnes` 涵蓋四種情況：
+  - 上一部片是 1080P、本片記住 720P：用 720P。
+  - 本片沒有紀錄：用來源預設 `""`。
+  - 上一部片沒有畫質：本片的 720P 仍然生效。
+  - 本片正在播放器裡、剛選 480P：用 480P。
+- 驗證：
+  - L3：`swift test --package-path ios --jobs 5` 共 1,653 項、69 個套件通過。
+  - L3：ARM64 Debug Simulator `xcodebuild` BUILD SUCCEEDED。
+  - L5（實機或 Simulator 手動點集）未驗證。
+- 回復方式：revert 這個修正提交。F2（短集 10 秒預解析作用在紅果解密代理路徑）等 Manager／使用者裁定，本次不動。
+- Ponytail 審查：
+  - 找到 1 項並已修正：新 extension 原本插在 `WatchHistoryStore` 的文件註解中間，已移到註解之前；`WatchHistoryTests` 49 項重跑通過。
+  - 核對 `identity(for:)`（`WebHTVApp.swift:4293`）同樣用 `PlaybackSession.shared.record?.quality`，但沒有改。理由：預載只在本片於這個詳情頁播放時建立，離開詳情頁就清除，所以建立和比對時看到的都是本片的紀錄，兩邊一致。如果是別片的紀錄，比對只會失敗並改走即時解析，不會播錯畫質。

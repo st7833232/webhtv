@@ -460,3 +460,45 @@ public enum PlaybackPrefetchGate {
         return handoff - position <= leadSeconds
     }
 }
+
+// MARK: - How long 下一集 waits for a prefetch in flight
+
+extension PlaybackPrefetchGate {
+    /// W-374: the most 下一集 waits for a prefetch already running. A resolve that is still going after
+    /// this is slow or stuck, and waiting longer only stacks on top of the live resolve that follows
+    /// a miss; a healthy prefetch has had ten seconds of playback before this and is almost always done.
+    public static let handoffWait: Duration = .seconds(3)
+
+    /// Waits for `prefetch` up to `limit`. Answers whether it finished; when it did not, it is
+    /// cancelled and the caller resolves live. Never waits for the task to stop — a spider does not
+    /// stop on request, which is also why this is not a task group (see `AggregateSearch.race`).
+    public static func awaitPrefetch(_ prefetch: Task<Void, Never>?, limit: Duration = handoffWait) async -> Bool {
+        guard let prefetch else { return true }
+        let first = FirstOf()
+        let finished = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            first.install(continuation)
+            Task { await prefetch.value; first.settle(true) }
+            Task { try? await Task.sleep(for: limit); first.settle(false) }
+        }
+        if !finished { prefetch.cancel() }
+        return finished
+    }
+
+    /// Resumes the continuation once, with whichever answer comes first.
+    private final class FirstOf: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Bool, Never>?
+
+        func install(_ continuation: CheckedContinuation<Bool, Never>) {
+            lock.withLock { self.continuation = continuation }
+        }
+
+        func settle(_ answer: Bool) {
+            let waiting: CheckedContinuation<Bool, Never>? = lock.withLock {
+                defer { continuation = nil }
+                return continuation
+            }
+            waiting?.resume(returning: answer)
+        }
+    }
+}

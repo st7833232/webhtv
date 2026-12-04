@@ -4467,9 +4467,12 @@ private struct VodView: View {
         do {
             let client = try await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
             // W-212: a YouTube episode is not resolved ahead; it resolves when it actually plays.
-            guard let target = try await YouTubeExtractor.$prefetching.withValue(true, operation: {
+            let resolved = try await YouTubeExtractor.$prefetching.withValue(true, operation: {
                 try await client.playbackURL(for: next, flag: flag)
-            }) else {
+            })
+            // W-374: cut off by 下一集, which has already resolved live; the state is no longer ours.
+            guard !Task.isCancelled else { return }
+            guard let target = resolved else {
                 PlaybackSession.shared.prefetch.failed()
                 PlaybackSession.log.notice("[playback] prefetch \(next.name, privacy: .public) found no address after \(Self.milliseconds(since: began))ms — an optimization miss")
                 return
@@ -4488,6 +4491,8 @@ private struct VodView: View {
                 headers: target.headers, startSeconds: from / 1000,
                 currentURL: PlaybackSession.shared.currentAddress, episode: next.name)
         } catch {
+            // W-374: a cut-off prefetch must not mark the one the next episode starts as failed.
+            guard !Task.isCancelled else { return }
             PlaybackSession.shared.prefetch.failed()
             PlaybackSession.log.notice("[playback] prefetch \(next.name, privacy: .public) failed after \(Self.milliseconds(since: began))ms: \(error.localizedDescription, privacy: .public) — an optimization miss")
         }
@@ -6912,7 +6917,9 @@ struct EpisodeSteps: Equatable {
         Task { @MainActor in
             await persist()
             reportCompletion(ended: false)
-            if forward { await prefetchTask?.value }
+            // W-374: a prefetch still running gets a short while, then is cancelled and the episode
+            // resolves live — `take` then finds nothing, and a late answer is not stored.
+            if forward { _ = await PlaybackPrefetchGate.awaitPrefetch(prefetchTask) }
             let started = await episodeStepper(forward)
             steppingEpisode = false
             if !started { onNotice?(forward ? "下一集無法播放" : "上一集無法播放") }

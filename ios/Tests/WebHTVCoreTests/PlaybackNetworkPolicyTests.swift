@@ -540,3 +540,37 @@ func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
     stalled.waitingToPlay = true
     #expect(PlaybackNetworkMonitor.level(of: stalled) == .poor, "a live rebuffer is still poor")
 }
+
+// MARK: - W-374: 下一集 waits for a prefetch in flight, but not for long
+// Bounds are wide on purpose: the full suite runs in parallel and a busy machine delays wake-ups by
+// a second or more. Each still separates "waited for the limit" from "did not".
+
+@Test func aPrefetchThatFinishesInTimeIsWaitedFor() async {
+    let prefetch = Task<Void, Never> { try? await Task.sleep(for: .milliseconds(50)) }
+    let began = ContinuousClock.now
+    #expect(await PlaybackPrefetchGate.awaitPrefetch(prefetch, limit: .seconds(10)))
+    #expect(ContinuousClock.now - began < .seconds(5))
+}
+
+@Test func aFailedPrefetchEndsTheWaitAtOnce() async {
+    // A failing resolve returns straight away; the live resolve must not wait out the limit.
+    let prefetch = Task<Void, Never> {}
+    let began = ContinuousClock.now
+    #expect(await PlaybackPrefetchGate.awaitPrefetch(prefetch, limit: .seconds(10)))
+    #expect(await PlaybackPrefetchGate.awaitPrefetch(nil, limit: .seconds(10)))
+    #expect(ContinuousClock.now - began < .seconds(5))
+}
+
+@Test func aStuckPrefetchIsCutOffAtTheLimitAndCancelled() async {
+    // Ignores cancellation, like a spider mid-request: the wait must still end at the limit, well
+    // before the prefetch itself would.
+    let prefetch = Task<Void, Never> {
+        let end = ContinuousClock.now + .seconds(8)
+        while ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+    let began = ContinuousClock.now
+    #expect(await PlaybackPrefetchGate.awaitPrefetch(prefetch, limit: .milliseconds(200)) == false)
+    let waited = ContinuousClock.now - began
+    #expect(waited >= .milliseconds(200) && waited < .seconds(5))
+    #expect(prefetch.isCancelled)
+}

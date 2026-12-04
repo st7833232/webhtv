@@ -321,6 +321,27 @@ func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
                                                  state: .good, alreadyHolding: false, directTransition: confirmed))
 }
 
+@Test func aHealthyShortEpisodeResolvesAtTenSecondsWithoutCompetingWhenThin() {
+    #expect(PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 90, endingSeconds: 0,
+                                                state: .normal, alreadyHolding: false,
+                                                playing: true, bufferAhead: 6))
+    #expect(PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 13, endingSeconds: 0,
+                                                state: .normal, alreadyHolding: false,
+                                                playing: true, bufferAhead: 3))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 90, endingSeconds: 0,
+                                                 state: .normal, alreadyHolding: false,
+                                                 playing: false, bufferAhead: 20))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 90, endingSeconds: 0,
+                                                 state: .normal, alreadyHolding: false,
+                                                 playing: true, bufferAhead: 2))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 90, endingSeconds: 0,
+                                                 state: .risk, alreadyHolding: false,
+                                                 playing: true, bufferAhead: 10))
+    #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 240, endingSeconds: 160,
+                                                 state: .good, alreadyHolding: false,
+                                                 playing: true, bufferAhead: 30))
+}
+
 @Test func onlyDirectMediaWithoutCredentialsCanStartEarlier() {
     let current = URL(string: "https://video.example.com/1080p/episode-1.mp4")!
     let next = URL(string: "https://cdn.example.net/1080p/episode-2.mp4")!

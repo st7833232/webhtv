@@ -273,3 +273,21 @@ private func resolved(_ id: PlaybackTargetIdentity, at moment: Date,
     let millis = resolved(identity(), at: now, address: "https://cdn.test/ep2.mp4?url_expire=1900000020000")
     #expect(!millis.isFresh(now: now.addingTimeInterval(15), maximumAge: 300))
 }
+
+@Test func closingThePlayerDropsAnInFlightResolveWhileKeepingAReadyOneForThePicker() {
+    let now = Date()
+    let wanted = identity()
+    var inFlight = PlaybackTargetPrefetch()
+    _ = inFlight.beginResolving(for: wanted)
+    inFlight.cancelInFlight()
+    inFlight.store(resolved(wanted, at: now))
+    #expect(!inFlight.isHolding)
+    #expect(inFlight.take(matching: wanted, now: now) == nil)
+
+    var ready = PlaybackTargetPrefetch()
+    _ = ready.beginResolving(for: wanted)
+    ready.store(resolved(wanted, at: now))
+    ready.cancelInFlight()
+    #expect(ready.take(matching: wanted, now: now)?.episodeName == "02")
+    #expect(!ready.isHolding)
+}

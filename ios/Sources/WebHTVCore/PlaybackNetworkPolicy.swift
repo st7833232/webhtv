@@ -411,6 +411,10 @@ public enum PlaybackPrefetchGate {
     /// How much of the current episode has to have played before anything is resolved in the
     /// background. Resolving while the current stream is still finding its feet competes with it.
     public static let stablePlaybackSeconds: Double = 20
+    public static let earlyPlaybackSeconds: Double = 10
+    public static let shortEpisodeSeconds: Double = 180
+    /// Forward playback cushion required to resolve a short episode early; fits inside MPV's 10 s proxy cache.
+    public static let earlyBufferSeconds: Double = 5
     /// How close to the handoff the prefetch is allowed to start.
     ///
     /// **This is the whole answer to short-lived addresses.** Resolving at the twenty-second mark of
@@ -439,13 +443,20 @@ public enum PlaybackPrefetchGate {
                                       endingSeconds: Double,
                                       state: PlaybackNetworkState,
                                       alreadyHolding: Bool,
-                                      directTransition: Bool = false) -> Bool {
+                                      directTransition: Bool = false,
+                                      playing: Bool = false,
+                                      bufferAhead: Double = 0) -> Bool {
         guard !alreadyHolding else { return false }
         guard duration.isFinite, duration > 0, position.isFinite else { return false }
-        guard position >= (directTransition ? 10 : stablePlaybackSeconds) else { return false }
+        let handoff = duration - max(endingSeconds, 0)
+        let buffered = bufferAhead.isFinite ? max(bufferAhead, 0) : 0
+        let healthyShort = playing && duration <= shortEpisodeSeconds
+            && (buffered >= earlyBufferSeconds || (buffered > 0 && position + buffered >= handoff))
+        guard position >= (directTransition || healthyShort ? earlyPlaybackSeconds : stablePlaybackSeconds) else {
+            return false
+        }
         // Do not spend a source request on the next episode while this one is struggling.
         guard state >= .normal else { return false }
-        let handoff = duration - max(endingSeconds, 0)
         return handoff - position <= leadSeconds
     }
 }

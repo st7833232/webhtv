@@ -348,6 +348,7 @@ public final class SpiderProxyServer: @unchecked Sendable {
         }
         // A fragmented MP4 says its size in its index, which comes in its first bytes (W-210): kept per file,
         // so a later seek is answered with the Content-Range FFmpeg needs to land there.
+        noteRangedCodec(first, file: file, startsAtZero: window.start == 0)
         if range == nil, window.start == 0, let size = Self.sidxTotal(first.body) {
             remember(size, of: file)
         }
@@ -377,12 +378,31 @@ public final class SpiderProxyServer: @unchecked Sendable {
         await writer.close()
     }
 
+    static func isMP4Mime(_ mime: String) -> Bool {
+        mime.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) == "video/mp4"
+    }
+
     /// A complete, uncompressed `200 video/mp4` — the answer `rangedMP4` serves in ranges itself.
     static func isWholeMP4(_ answer: SpiderProxyResponse) -> Bool {
         answer.status == 200
-            && answer.mime.lowercased().split(separator: ";").first?.trimmingCharacters(in: .whitespaces) == "video/mp4"
+            && isMP4Mime(answer.mime)
             && !answer.body.isEmpty
             && !answer.headers.contains(where: { $0.key.lowercased() == "content-encoding" && $0.value.lowercased() != "identity" })
+    }
+
+    /// W-372: a `206 video/mp4` starting at byte 0 whose `moov` fits in the first range marks VVC/ByteVC2 too.
+    private func noteRangedCodec(_ answer: SpiderProxyResponse, file: String, startsAtZero: Bool) {
+        guard startsAtZero, answer.status == 206, Self.isMP4Mime(answer.mime),
+              let fourCC = MP4SampleEntry.videoFourCC(answer.body) else { return }
+        let isVVC = MP4SampleEntry.needsMPV.contains(fourCC)
+        lock.withLock {
+            if isVVC {
+                if !vvc.contains(file), vvc.count >= 64 { vvc.removeAll() }
+                vvc.insert(file)
+            } else {
+                vvc.remove(file)
+            }
+        }
     }
 
     /// `rangedMP4`, noting the whole episode it was served from (W-245).
@@ -399,6 +419,8 @@ public final class SpiderProxyServer: @unchecked Sendable {
                 wholeMP4[file] = size
                 if let isVVC { if isVVC { vvc.insert(file) } else { vvc.remove(file) } }
             }
+        } else {
+            noteRangedCodec(answer, file: file, startsAtZero: Self.contentRange(answer.headers)?.start == 0)
         }
         return Self.rangedMP4(answer, range: range)
     }

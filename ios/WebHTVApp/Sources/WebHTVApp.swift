@@ -3808,13 +3808,16 @@ private struct VodView: View {
             PlaybackSession.shared.advance = nil
             PlaybackSession.shared.episodeStepper = nil
             PlaybackSession.shared.episodeSteps = EpisodeSteps()
-            // IOS-POC-15C follows `advance` exactly: same owner, same lifetime. Anything resolved
-            // ahead belongs to a playback that is over, so it goes with it.
+            // IOS-POC-15C: stop an unfinished resolve; a finished one stays for a hand-picked next
+            // episode on this screen and is consumed or dropped by `take` / `onDisappear` (W-372).
             PlaybackSession.shared.prefetchNext = nil
-            PlaybackSession.shared.prefetch.invalidate()
+            PlaybackSession.shared.prefetch.cancelInFlight()
             playingEpisode = nil
             Task { watched = await WatchHistoryStore.shared.record(forKey: historyKey) }
         }) { PlayerView() }
+        .onDisappear {
+            if !playing { PlaybackSession.shared.prefetch.invalidate() }
+        }
         .alert("無法播放", isPresented: Binding(get: { playbackError != nil }, set: { if !$0 { playbackError = nil } })) {
             if let playbackYouTube {
                 Button("用 YouTube App 開啟") { openURL(playbackYouTube) }
@@ -4295,10 +4298,8 @@ private struct VodView: View {
     private func play(_ episode: Episode, flag: String, switching: Bool = false) async {
         resolving = true
         defer { resolving = false }
-        // A new episode, line or quality was picked by hand, so anything resolved for the old one is
-        // about a playback that is no longer happening.
-        PlaybackSession.shared.prefetch.invalidate()
         if switching {
+            PlaybackSession.shared.prefetch.invalidate()
             // W-259 review condition 3: the new line is resolved and warmed afresh; the old line's
             // fetched copy and its known failure go.
             PlaybackSession.shared.nextContent.dropAll()
@@ -4312,20 +4313,32 @@ private struct VodView: View {
         do {
             // IOS-POC-47: a downloaded episode plays from this device; the source is not asked.
             let offline = await offlineSource(for: episode, flag: flag)
+            let wanted = identity(for: episode, flag: flag)
+            var prefetched: PlaybackTarget?
             var target: PlaybackTarget?
-            if offline == nil {
-                let client = try await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
-                guard let resolved = try await client.playbackURL(for: episode, flag: flag) else {
-                    if await switchLine(failed: episode, on: flag, playerFailed: false) { return }
-                    if switching { return showSwitchFailure("「\(flag)」沒有可播放的網址。") }
-                    playbackYouTube = nil
-                    playbackError = "這一集沒有可播放的網址。"
-                    return
+            if offline != nil {
+                PlaybackSession.shared.prefetch.invalidate()
+            } else {
+                if !switching {
+                    prefetched = PlaybackSession.shared.prefetch.take(matching: wanted, now: began)?.target
                 }
-                target = resolved
+                if let prefetched {
+                    target = prefetched
+                } else {
+                    let client = try await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
+                    guard let resolved = try await client.playbackURL(for: episode, flag: flag) else {
+                        if await switchLine(failed: episode, on: flag, playerFailed: false) { return }
+                        if switching { return showSwitchFailure("「\(flag)」沒有可播放的網址。") }
+                        playbackYouTube = nil
+                        playbackError = "這一集沒有可播放的網址。"
+                        return
+                    }
+                    target = resolved
+                }
             }
             PlaybackSession.shared.noteResolution(seconds: Date().timeIntervalSince(began),
-                                                  how: offline == nil ? "live" : "offline", episode: episode.name)
+                                                  how: offline != nil ? "offline" : prefetched != nil ? "prefetched" : "live",
+                                                  episode: episode.name)
             var record = record(for: episode, flag: flag)
             // Closing the player is this screen's to do, so the session asks rather than reaching
             // for a dismiss it has no handle on (IOS-POC-14).
@@ -4337,9 +4350,18 @@ private struct VodView: View {
                                             artwork: summary.picture, history: record)
             } else if let target {
                 // The quality the viewer last watched at outranks the source's default (D8, R6).
-                PlaybackSession.shared.open(target, preferredQuality: watched?.quality ?? "",
-                                            title: "\(summary.name) \(episode.name)",
-                                            artwork: summary.picture, history: record)
+                let preferred = PlaybackSession.shared.record?.quality ?? watched?.quality ?? ""
+                PlaybackSession.shared.open(
+                    target, preferredQuality: preferred,
+                    title: "\(summary.name) \(episode.name)",
+                    artwork: summary.picture, history: record,
+                    resuming: prefetched == nil,
+                    retry: prefetched == nil ? nil : { await start(episode, flag: flag, usingPrefetch: false) },
+                    resolveAgain: {
+                        try? await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
+                            .playbackURL(for: episode, flag: flag)
+                    }
+                )
             }
             playing = true
             // What the player asks when this episode ends. This screen owns the episode list and
@@ -6888,6 +6910,7 @@ struct EpisodeSteps: Equatable {
         Task { @MainActor in
             await persist()
             reportCompletion(ended: false)
+            if forward { await prefetchTask?.value }
             let started = await episodeStepper(forward)
             steppingEpisode = false
             if !started { onNotice?(forward ? "下一集無法播放" : "上一集無法播放") }
@@ -7929,7 +7952,10 @@ struct EpisodeSteps: Equatable {
     private func prefetchNextIfDue() async {
         guard started, let prefetchNext, let engine, engine.isLoaded else { return }
         let position = engine.currentTime
-        let directTransition = position < PlaybackPrefetchGate.stablePlaybackSeconds && engine.isPlaying
+        let playing = engine.isPlaying
+        let speed = PlaybackBufferPolicy.speedFactor(Double(engine.rate > 0 ? engine.rate : chosenRate))
+        let bufferAhead = max((engine.bufferedUntil ?? position) - position, 0) / speed
+        let directTransition = position < PlaybackPrefetchGate.stablePlaybackSeconds && playing
             && PlaybackPrefetchGate.isDirectTransition(from: currentAddress, to: prefetchNext.directNextURL(),
                                                        headers: headers)
         guard PlaybackPrefetchGate.shouldPrefetch(
@@ -7942,7 +7968,9 @@ struct EpisodeSteps: Equatable {
             // native item's verdict and could keep MPV from ever prefetching (IOS-POC-15D).
             state: engineKind == .native ? network.state : .normal,
             alreadyHolding: prefetchRequested,
-            directTransition: directTransition
+            directTransition: directTransition,
+            playing: playing,
+            bufferAhead: bufferAhead
         ) else { return }
         // Set before starting: this loop ticks again in five seconds, and a slow source would
         // otherwise be asked twice.

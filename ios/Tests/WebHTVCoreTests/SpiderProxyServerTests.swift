@@ -267,6 +267,33 @@ struct SpiderProxyServerTests {
         #expect(PlayerRouter.needsMPV(url))
     }
 
+    // W-372: a ranged 206 MP4 whose first bytes carry moov marks VVC/ByteVC2 on both small and open-ended reads.
+    @Test func aRanged206ByteVC2HeaderIsMarkedForMPV() async {
+        let server = SpiderProxyServer()
+        let bvc2 = MP4Fixture.file([MP4Fixture.track(handler: "vide", entry: "bvc2")])
+        let avc1 = MP4Fixture.file([MP4Fixture.track(handler: "vide", entry: "avc1")])
+        let padded = bvc2 + Data(repeating: 0, count: Int(Self.seg))
+        func ranged(_ data: Data, _ start: Int, _ end: Int) -> SpiderProxyResponse {
+            SpiderProxyResponse(status: 206, mime: "video/mp4",
+                                headers: ["Content-Range": "bytes \(start)-\(end)/\(data.count)"],
+                                body: data.subdata(in: start..<(end + 1)))
+        }
+        // Small initial header read (< 512 KB), then a mid-file read whose bytes hold no moov.
+        await server.handle(.init(method: "GET", params: ["do": "py", "range": "bytes=0-\(bvc2.count - 1)"], query: "do=py&vid=small"),
+                            target: Fixed(response: ranged(bvc2, 0, bvc2.count - 1)), writer: Sink())
+        await server.handle(.init(method: "GET", params: ["do": "py", "range": "bytes=8-\(bvc2.count - 1)"], query: "do=py&vid=small"),
+                            target: Fixed(response: ranged(bvc2, 8, bvc2.count - 1)), writer: Sink())
+        // Open-ended read (>= 512 KB segment path).
+        await server.handle(.init(method: "GET", params: ["do": "py", "range": "bytes=0-"], query: "do=py&vid=open"),
+                            target: Fixed(response: ranged(padded, 0, Int(Self.seg) - 1)), writer: Sink())
+        func mpv(_ vid: String) -> Bool { server.prefersMPV(URL(string: "http://127.0.0.1:9/token/proxy?do=py&vid=\(vid)")!) }
+        #expect(mpv("small") && mpv("open"))
+        // Switching quality behind the same address to H.264 clears the mark.
+        await server.handle(.init(method: "GET", params: ["do": "py", "range": "bytes=0-\(avc1.count - 1)"], query: "do=py&vid=small"),
+                            target: Fixed(response: ranged(avc1, 0, avc1.count - 1)), writer: Sink())
+        #expect(!mpv("small"))
+    }
+
     @Test func aWholeMP4DoesNotOverrideIfRange() async {
         let source = SpiderProxyResponse(status: 200, mime: "video/mp4", headers: ["ETag": #""new""#], body: Media.bytes(0...99))
         let sink = Sink()

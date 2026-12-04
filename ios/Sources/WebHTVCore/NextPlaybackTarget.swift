@@ -153,6 +153,11 @@ public struct PlaybackTargetPrefetch: Sendable, Equatable {
         lastFailure = nil
     }
 
+    /// Stops an unfinished resolve while keeping an already-resolved target for the detail picker.
+    public mutating func cancelInFlight() {
+        resolving = nil
+    }
+
     /// Why `take(matching:)` would come back empty for `identity` right now, or nil when it would
     /// hand a target back. Asks without consuming anything, so the caller can log before it takes.
     public func miss(for identity: PlaybackTargetIdentity, now: Date = .now) -> PlaybackPrefetchMiss? {

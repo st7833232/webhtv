@@ -1,7 +1,5 @@
 # W-346 發布流程取得 Java 執行環境（CI 建置與釘選 JVM 產物）
 
-> **已倒回（W-362，2026-12-03）**：使用者決定倒回今天的 JAR 執行環境（授權問題見 W-360、W-361）。本文件描述的程式、CI 與產物都已從 ios-poc 移除，文件保留作紀錄。倒回前的完整狀態在本機分支 `ios-poc-jar-runtime`（`3708fcda`），恢復方式見 `docs/W-362-revert-jar-runtime.md`。
-
 > herdr 工單 W-346（claude-dev-2）。使用者 12-03：讓 GitHub 發布流程能取得 Java 執行環境，下一版發布要真的有 JAR 功能。
 
 ## Recovery anchor

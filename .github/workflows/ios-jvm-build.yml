@@ -1,0 +1,208 @@
+name: iOS JVM Build
+
+# W-346. Builds the embedded JVM runtime of the iOS app (W-338): OpenJDK Zero (interpreter only, no
+# JIT) and static libffi for iphoneos, a jlink image of the same JDK, the CatVod host classes and
+# the DEX converter (ios/JarRuntime/dex2class), packed by ios/JarRuntime/build/package-runtime.sh.
+# Every input is pinned in third_party/jvm-ios-lock.json. The release workflow downloads the
+# published zip and checks it against artifact.sha256 in that file.
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish jvm-ios-iphoneos.zip as a prerelease at artifact.release_tag"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-jvm-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read lock
+        id: lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json
+          lock = json.load(open("third_party/jvm-ios-lock.json"))
+          values = {
+              "xcode": lock["toolchain"]["xcode"],
+              "gradle_java": lock["toolchain"]["gradle_java"],
+              "tag": lock["artifact"]["release_tag"],
+              "name": lock["artifact"]["name"],
+          }
+          for key, value in values.items():
+              print(f"{key}={value}")
+          EOF
+          mkdir -p "$RUNNER_TEMP/out"
+
+      - name: Check the scripts carry the lock's pins
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import hashlib, json, re, sys
+          lock = json.load(open("third_party/jvm-ios-lock.json"))
+          zero = open("ios/JarRuntime/build/build-zero.sh").read()
+          ffi = open("ios/JarRuntime/build/build-libffi.sh").read()
+          store = open("ios/JarRuntime/dex2class/src/main/java/webhtv/dex2class/DexClassStore.java").read()
+          problems = []
+          def need(text, where, what):
+              if text not in where:
+                  problems.append(what)
+          need("REVISION=" + lock["openjdk"]["commit"], zero, "build-zero.sh openjdk commit")
+          need(lock["boot_jdk"]["url"], zero, "build-zero.sh boot JDK url")
+          need(lock["boot_jdk"]["sha256"], zero, "build-zero.sh boot JDK sha256")
+          need(lock["libffi"]["url"], ffi, "build-libffi.sh url")
+          need(lock["libffi"]["sha256"], ffi, "build-libffi.sh sha256")
+          need('CONVERTER_VERSION = "%s"' % lock["dex2class"]["converter_version"], store, "dex2class converter version")
+          patch = lock["openjdk"]["patch"]
+          if hashlib.sha256(open(patch["path"], "rb").read()).hexdigest() != patch["sha256"]:
+              problems.append(patch["path"] + " sha256")
+          if problems:
+              sys.exit("::error title=Pins::differ from third_party/jvm-ios-lock.json: " + ", ".join(problems))
+          print("scripts match the lock")
+          EOF
+
+      - name: Select Xcode
+        env:
+          XCODE: ${{ steps.lock.outputs.xcode }}
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+          clang --version | head -n 1
+
+      - name: Install autoconf
+        run: |
+          set -euo pipefail
+          brew install autoconf
+          autoconf --version | head -n 1
+
+      - name: Set up Java for Gradle
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.lock.outputs.gradle_java }}
+
+      - name: Build and test the DEX converter
+        run: bash ./gradlew --no-daemon -p ios/JarRuntime/dex2class test runtimeJars
+
+      - name: Build Zero and libffi for iphoneos
+        env:
+          W338_WORK: ${{ runner.temp }}/w338
+        run: |
+          set -euo pipefail
+          export JOBS="$(sysctl -n hw.ncpu)"
+          mkdir -p "$W338_WORK" # the script downloads the boot JDK into it before creating anything
+          ios/JarRuntime/build/build-zero.sh ios 2>&1 | tee "$RUNNER_TEMP/out/build-zero.log"
+
+      - name: Build the host jlink
+        env:
+          W338_WORK: ${{ runner.temp }}/w338
+        run: |
+          set -euo pipefail
+          export JOBS="$(sysctl -n hw.ncpu)"
+          ios/JarRuntime/build/build-host-tools.sh 2>&1 | tee "$RUNNER_TEMP/out/build-host-tools.log"
+
+      - name: Package the runtime
+        env:
+          W338_WORK: ${{ runner.temp }}/w338
+        run: |
+          set -euo pipefail
+          ios/JarRuntime/build/package-runtime.sh ios
+          dir=third_party/jvm-ios/iphoneos
+          for f in lib/libwebhtvjvm.a Resources/lib/lib/modules Resources/lib/conf/security/java.security \
+                   Resources/lib/lib/security/cacerts Resources/lib/lib/tzdb.dat Resources/jarhost/host.jar \
+                   Resources/jarhost/THIRD_PARTY_NOTICES.md Resources/jarhost/w338-sample.jar \
+                   Resources/jarhost/dex2class.jar Resources/jarhost/dex-translator-2.4.39.jar; do
+            test -s "$dir/$f" || { echo "::error title=Package::missing $dir/$f"; exit 1; }
+          done
+          test -s third_party/jvm-ios/jvm.xcconfig
+          # grep reads all of nm's output: with pipefail, grep -q would SIGPIPE nm and fail the step.
+          nm -gU "$dir/lib/libwebhtvjvm.a" 2>/dev/null | grep ' _webhtv_jvm_start$' >/dev/null \
+            || { echo "::error title=Package::_webhtv_jvm_start is not in libwebhtvjvm.a"; exit 1; }
+          # No JIT on iOS: report any reference to the JIT write-protect API (W-337 9.2).
+          jit="$(nm -u "$dir/lib/libwebhtvjvm.a" 2>/dev/null | grep -c pthread_jit_write_protect_np || true)"
+          echo "pthread_jit_write_protect_np references: $jit" | tee "$RUNNER_TEMP/out/jit-check.txt"
+
+      - name: Zip and write the build manifest
+        env:
+          TAG: ${{ steps.lock.outputs.tag }}
+          NAME: ${{ steps.lock.outputs.name }}
+          W338_WORK: ${{ runner.temp }}/w338
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/out/$NAME"
+          (cd third_party/jvm-ios && zip -q -r -X "$zip" iphoneos jvm.xcconfig)
+          sha256="$(shasum -a 256 "$zip" | cut -d ' ' -f 1)"
+          {
+            echo "artifact: $NAME"
+            echo "release tag: $TAG"
+            echo "bytes: $(stat -f %z "$zip")"
+            echo "sha256: $sha256"
+            echo "source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA"
+            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo "runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+            echo "xcode: $(xcodebuild -version | tr '\n' ' ')"
+            echo "autoconf: $(autoconf --version | head -n 1)"
+            echo "openjdk: $(git -C "$W338_WORK/src/openjdk-mobile" rev-parse HEAD)"
+            echo "openjdk patch: $(shasum -a 256 ios/JarRuntime/build/patches/openjdk-ios-zero.patch)"
+            echo "files:"
+            (cd third_party/jvm-ios && find iphoneos jvm.xcconfig -type f -exec shasum -a 256 {} + | sort -k 2)
+          } > "$RUNNER_TEMP/out/build-manifest.txt"
+          cat "$RUNNER_TEMP/out/build-manifest.txt"
+          {
+            echo "### $NAME"
+            echo
+            echo "- sha256: \`$sha256\`"
+            echo "- bytes: $(stat -f %z "$zip")"
+            echo "- release tag: \`$TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload build outputs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jvm-ios-${{ github.run_id }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: warn
+
+      - name: Publish the prerelease
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.lock.outputs.tag }}
+          NAME: ${{ steps.lock.outputs.name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error title=Release exists::$TAG is already published; bump artifact.release_tag in third_party/jvm-ios-lock.json to publish a new build"
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          Embedded JVM runtime for the WebHTV iOS app (W-338, W-346), not an app release.
+
+          OpenJDK Zero (openjdk/mobile, interpreter only, no JIT) for iphoneos with ios/JarRuntime/build/patches/openjdk-ios-zero.patch, static libffi, a jlink image of java.base, java.logging, jdk.unsupported and jdk.charsets, the CatVod host classes and the DEX converter. Built by this workflow with ios/JarRuntime/build/*.sh from the inputs in third_party/jvm-ios-lock.json; build-manifest.txt lists every file. Licenses: ios/JarRuntime/THIRD_PARTY_NOTICES.md. The corresponding source is openjdk/mobile at the pinned commit plus the patch and scripts in this repository at the tagged commit.
+          EOF
+          gh release create "$TAG" \
+            "$RUNNER_TEMP/out/$NAME" \
+            "$RUNNER_TEMP/out/build-manifest.txt" \
+            --target "$GITHUB_SHA" \
+            --prerelease \
+            --latest=false \
+            --title "JVM runtime for WebHTV iOS ($TAG)" \
+            --notes-file "$RUNNER_TEMP/notes.md"

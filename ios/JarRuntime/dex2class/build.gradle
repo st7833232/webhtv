@@ -1,0 +1,46 @@
+// On-device DEX -> JVM class conversion for the iOS JAR runtime (W-337 C1, W-339).
+// Build and test: bash ./gradlew -p ios/JarRuntime/dex2class test runtimeJars
+plugins {
+    id 'java-library'
+}
+
+repositories {
+    mavenCentral()
+    google()
+}
+
+def d2jVersion = '2.4.39'
+
+dependencies {
+    // dex2jar (Apache-2.0), ThexXTURBOXx fork published as de.femtopedia.dex2jar.
+    implementation("de.femtopedia.dex2jar:dex-translator:$d2jVersion") {
+        // d2j-external is a shaded dx used only by jar->dex tools; translation never touches it.
+        exclude group: 'de.femtopedia.dex2jar', module: 'd2j-external'
+    }
+    implementation 'org.ow2.asm:asm:9.11.1'  // dex2jar's pom excludes asm core; match its asm-tree
+
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    // D8 builds the self-owned sample DEX at test time, so no binary sample is committed.
+    testImplementation 'com.android.tools:r8:8.5.35'
+}
+
+java {
+    // Zero runs whatever JDK openjdk/mobile builds; Java 8 bytecode keeps the library loadable anywhere.
+    toolchain { languageVersion = JavaLanguageVersion.of(17) }
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+compileJava { options.release = 8 }
+
+test {
+    useJUnitPlatform()
+    testLogging { events 'failed'; exceptionFormat 'full' }
+}
+
+// Copies the library jar and every runtime dependency into build/runtime/ for the Zero classpath.
+tasks.register('runtimeJars', Sync) {
+    from jar
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('runtime')
+}

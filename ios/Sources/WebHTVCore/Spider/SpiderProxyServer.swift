@@ -47,10 +47,11 @@ public final class SpiderProxyServer: @unchecked Sendable {
     /// W-262: whole episodes whose video is VVC or ByteVC2 (`MP4SampleEntry.needsMPV`), by file:
     /// AVPlayer cannot decode them, so the next open of that address starts on MPV.
     private var vvc = Set<String>()
+    private var rangedMP4 = Set<String>()
     /// W-252: the call each request (bar its range) is waiting on, while it runs on the site's serial queue.
     private var running = [String: (id: UUID, range: String?, task: Task<SpiderProxyResponse?, Never>)]()
     private var playbackGeneration: UInt64 = 0
-    private var probePrefix = [String: (answer: SpiderProxyResponse, until: ContinuousClock.Instant)]()
+    private var probePrefix = [String: (answer: SpiderProxyResponse, until: ContinuousClock.Instant, probeUsed: Bool)]()
     public let token = UUID().uuidString.lowercased()
 
     init() {}
@@ -90,12 +91,23 @@ public final class SpiderProxyServer: @unchecked Sendable {
         lock.withLock { sites.removeAll() }
     }
 
-    /// W-375: ends any outgoing playback's segment loop so it stops queuing behind the new episode.
-    public func beginPlaybackItem() {
+    /// W-375/W-376: ends any outgoing playback's segment loop while keeping a warmed prefix for `url`.
+    public func beginPlaybackItem(keeping url: URL? = nil) {
+        let keep = url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.percentEncodedQuery }
         lock.withLock {
             playbackGeneration &+= 1
-            probePrefix.removeAll()
+            if let keep, let held = probePrefix[keep] {
+                probePrefix = [keep: held]
+            } else {
+                probePrefix.removeAll()
+            }
         }
+    }
+
+    /// W-376: whether `url` was answered as a `206 video/mp4`, so its next episode may warm its first segment.
+    public func servesRangedMP4(_ url: URL) -> Bool {
+        let file = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedQuery ?? ""
+        return lock.withLock { rangedMP4.contains(file) }
     }
 
     /// True for an address `serve` handed out as DASH, or one whose whole MP4 was VVC (W-262): AVPlayer
@@ -335,6 +347,11 @@ public final class SpiderProxyServer: @unchecked Sendable {
         guard let window = Self.window(original),
               window.end.map({ $0 - window.start >= Self.segment }) ?? true else {
             let probe = adaptedRange?.trimmingCharacters(in: .whitespaces).lowercased() == "bytes=0-1"
+            if probe, let two = consumeProbeSlice(for: file) {
+                let reply = await forwarded(adapted(two, range: adaptedRange, file: file), target: target)
+                await writer.write(head: reply.head, body: reply.body)
+                return
+            }
             if probe { params["range"] = "bytes=0-\(Self.segment - 1)" }
             guard var answer = await call(target, params) else { return await writer.status(504) }
             if probe, answer.status == 206 {
@@ -413,17 +430,20 @@ public final class SpiderProxyServer: @unchecked Sendable {
             && !answer.headers.contains(where: { $0.key.lowercased() == "content-encoding" && $0.value.lowercased() != "identity" })
     }
 
-    /// W-372: a `206 video/mp4` starting at byte 0 whose `moov` fits in the first range marks VVC/ByteVC2 too.
+    /// W-372/W-376: a `206 video/mp4` starting at byte 0 records ranged MP4 eligibility and VVC/ByteVC2.
     private func noteRangedCodec(_ answer: SpiderProxyResponse, file: String, startsAtZero: Bool) {
-        guard startsAtZero, answer.status == 206, Self.isMP4Mime(answer.mime),
-              let fourCC = MP4SampleEntry.videoFourCC(answer.body) else { return }
-        let isVVC = MP4SampleEntry.needsMPV.contains(fourCC)
+        guard startsAtZero, answer.status == 206, Self.isMP4Mime(answer.mime) else { return }
+        let isVVC = MP4SampleEntry.videoFourCC(answer.body).map(MP4SampleEntry.needsMPV.contains)
         lock.withLock {
-            if isVVC {
-                if !vvc.contains(file), vvc.count >= 64 { vvc.removeAll() }
-                vvc.insert(file)
-            } else {
-                vvc.remove(file)
+            if !rangedMP4.contains(file), rangedMP4.count >= 16 { rangedMP4.removeAll() }
+            rangedMP4.insert(file)
+            if let isVVC {
+                if isVVC {
+                    if !vvc.contains(file), vvc.count >= 64 { vvc.removeAll() }
+                    vvc.insert(file)
+                } else {
+                    vvc.remove(file)
+                }
             }
         }
     }
@@ -448,22 +468,37 @@ public final class SpiderProxyServer: @unchecked Sendable {
         return Self.rangedMP4(answer, range: range)
     }
 
-    /// W-375: AVPlayer probes `/proxy` with `bytes=0-1` before opening `bytes=0-N`. Widening that probe to
-    /// one segment saves a second cold call into the spider's serial queue and inspects `moov` up front.
+    /// W-375/W-376: AVPlayer (or a next-episode warm-up) probes `/proxy` with `bytes=0-1` before opening
+    /// `bytes=0-N`. Widening that probe to one segment caches the first 512 KB in RAM and inspects `moov`.
     private func stashProbePrefix(_ answer: SpiderProxyResponse, file: String) -> SpiderProxyResponse {
         let range = Self.contentRange(answer.headers)
         guard range.map({ $0.start == 0 }) ?? (Int64(answer.body.count) == Self.segment) else { return answer }
         noteRangedCodec(answer, file: file, startsAtZero: true)
         if range == nil, let size = Self.sidxTotal(answer.body) { remember(size, of: file) }
         guard answer.body.count > 2 else { return answer }
-        let until = ContinuousClock.now + .seconds(5)
+        let until = ContinuousClock.now + .seconds(PlaybackTargetPrefetch.maximumAge)
         lock.withLock {
             if probePrefix[file] == nil, probePrefix.count >= 16 { probePrefix.removeAll() }
-            probePrefix[file] = (answer, until)
+            probePrefix[file] = (answer, until, false)
         }
+        return Self.twoByteSlice(of: answer)
+    }
+
+    private func consumeProbeSlice(for file: String) -> SpiderProxyResponse? {
+        lock.withLock {
+            guard var entry = probePrefix[file], entry.until > .now, !entry.probeUsed else { return nil }
+            entry.probeUsed = true
+            probePrefix[file] = entry
+            return Self.twoByteSlice(of: entry.answer)
+        }
+    }
+
+    private static func twoByteSlice(of answer: SpiderProxyResponse) -> SpiderProxyResponse {
         var two = answer
         two.body = answer.body.prefix(2)
-        if let range { two.headers["Content-Range"] = "bytes 0-1/\(range.total)" }
+        if let range = contentRange(answer.headers) {
+            two.headers["Content-Range"] = "bytes 0-1/\(range.total)"
+        }
         return two
     }
 

@@ -327,6 +327,61 @@ struct SpiderProxyServerTests {
         #expect(await open2.body.count == Int(total))
     }
 
+    // W-376: warming a ranged 206 MP4 next episode populates the 512 KB prefix ahead of the switch,
+    // survives `beginPlaybackItem(keeping:)`, answers AVPlayer's `bytes=0-1` + `bytes=0-N` with zero
+    // extra first-segment calls, and marks ByteVC2 before open.
+    @Test func warmedRanged206EpisodeServesBothNativeProbeAndFirstSegmentFromRAM() async {
+        let server = SpiderProxyServer()
+        let bvc2 = MP4Fixture.file([MP4Fixture.track(handler: "vide", entry: "bvc2")])
+        let padded = bvc2 + Data(repeating: 7, count: Int(2 * Self.seg) - bvc2.count)
+        final class RangedFile: SpiderProxying, @unchecked Sendable {
+            let data: Data
+            private let lock = NSLock()
+            private(set) var asked = [String]()
+            init(_ data: Data) { self.data = data }
+            func proxy(params: [String: String]) async throws -> SpiderProxyResponse? {
+                let r = params["range"] ?? ""
+                lock.withLock { asked.append(r) }
+                let window = SpiderProxyServer.window(r)!
+                let end = min(Int(window.end ?? Int64(data.count - 1)), data.count - 1)
+                let start = Int(window.start)
+                return SpiderProxyResponse(status: 206, mime: "video/mp4",
+                                           headers: ["Content-Range": "bytes \(start)-\(end)/\(data.count)"],
+                                           body: data.subdata(in: start..<(end + 1)))
+            }
+        }
+        let ep1URL = URL(string: "http://127.0.0.1:9/\(server.token)/proxy?do=py&vid=1")!
+        let ep2URL = URL(string: "http://127.0.0.1:9/\(server.token)/proxy?do=py&vid=2")!
+        let ep1 = RangedFile(padded), ep2 = RangedFile(padded)
+
+        // Playing ep1 notes ranged 206 MP4 eligibility.
+        await server.handle(.init(method: "GET", params: ["do": "py", "vid": "1", "range": "bytes=0-1"], query: "do=py&vid=1"),
+                            target: ep1, writer: Sink())
+        #expect(server.servesRangedMP4(ep1URL))
+
+        // Background warm-up of ep2 asks `bytes=0-1` -> fetches 512 KB once and marks ByteVC2 ahead of open.
+        await server.handle(.init(method: "GET", params: ["do": "py", "vid": "2", "range": "bytes=0-1"], query: "do=py&vid=2"),
+                            target: ep2, writer: Sink())
+        #expect(ep2.asked == ["bytes=0-\(Self.seg - 1)"])
+        #expect(server.prefersMPV(ep2URL))
+
+        // Switching to ep2 keeps ep2's warmed prefix while dropping ep1's.
+        server.beginPlaybackItem(keeping: ep2URL)
+
+        // Native `bytes=0-1` probe and `bytes=0-N` open both hit RAM for the first segment.
+        let probe = Sink(), open = Sink()
+        await server.handle(.init(method: "GET", params: ["do": "py", "vid": "2", "range": "bytes=0-1"], query: "do=py&vid=2"),
+                            target: ep2, writer: probe)
+        #expect(await probe.body == padded.prefix(2))
+        #expect(ep2.asked.count == 1, "AVPlayer's 2-byte probe hit the warmed prefix")
+
+        await server.handle(.init(method: "GET", params: ["do": "py", "vid": "2", "range": "bytes=0-\(padded.count - 1)"], query: "do=py&vid=2"),
+                            target: ep2, writer: open)
+        #expect(ep2.asked == ["bytes=0-\(Self.seg - 1)", "bytes=\(Self.seg)-\(padded.count - 1)"],
+                "first segment came from the warm-up; only the second segment hit the spider")
+        #expect(await open.body == padded)
+    }
+
     @Test func aWholeMP4DoesNotOverrideIfRange() async {
         let source = SpiderProxyResponse(status: 200, mime: "video/mp4", headers: ["ETag": #""new""#], body: Media.bytes(0...99))
         let sink = Sink()

@@ -166,6 +166,10 @@ public enum PlaybackNetworkThresholds {
     /// check. Whether AVPlayer honours more than about 100 s is unmeasured; the 30-second buffer
     /// line says.
     public static let maximumForwardBufferSeconds: Double = 120
+    /// W-376: forward buffer for `SpiderProxyServer` on AVPlayer — close to MPV's 10 s proxy cache so
+    /// the site's serial Python queue goes idle once buffered, while staying above `riskBufferSeconds`.
+    public static let spiderProxyForwardBufferSeconds: Double = 15
+    public static let spiderProxyMaximumForwardBufferSeconds: Double = 30
 
     /// Resolution ceilings, in pixel height. `nil` is unrestricted.
     public static let riskMaximumHeight = 1080
@@ -230,18 +234,25 @@ public struct PlaybackBufferPolicy: Sendable, Equatable {
                               kind: PlaybackItemKind,
                               variantCount: Int,
                               viewerChoseQuality: Bool = false,
-                              rate: Double = 1) -> PlaybackBufferPolicy {
+                              rate: Double = 1,
+                              spiderProxy: Bool = false) -> PlaybackBufferPolicy {
         // A stream with no known end must not inherit a minute of VOD buffering, and capping its
         // resolution would be guessing at a ladder we have not been shown.
         guard kind == .onDemand else { return .systemManaged }
 
-        let base: Double
-        switch state {
-        case .good, .normal: base = PlaybackNetworkThresholds.normalForwardBufferSeconds
-        case .risk: base = PlaybackNetworkThresholds.riskForwardBufferSeconds
-        case .poor: base = PlaybackNetworkThresholds.poorForwardBufferSeconds
+        let forward: Double
+        if spiderProxy {
+            forward = min(PlaybackNetworkThresholds.spiderProxyForwardBufferSeconds * speedFactor(rate),
+                          PlaybackNetworkThresholds.spiderProxyMaximumForwardBufferSeconds)
+        } else {
+            let base: Double
+            switch state {
+            case .good, .normal: base = PlaybackNetworkThresholds.normalForwardBufferSeconds
+            case .risk: base = PlaybackNetworkThresholds.riskForwardBufferSeconds
+            case .poor: base = PlaybackNetworkThresholds.poorForwardBufferSeconds
+            }
+            forward = min(base * speedFactor(rate), PlaybackNetworkThresholds.maximumForwardBufferSeconds)
         }
-        let forward = min(base * speedFactor(rate), PlaybackNetworkThresholds.maximumForwardBufferSeconds)
 
         // Only a genuinely multi-variant asset has anything to step down to. Anything else keeps the
         // one stream it has — and so does a quality the viewer chose.
@@ -328,7 +339,7 @@ public struct PlaybackNetworkMonitor: Sendable {
 
     /// Feeds one reading and answers the policy that should be applied now.
     @discardableResult
-    public mutating func ingest(_ sample: PlaybackNetworkSample) -> PlaybackBufferPolicy {
+    public mutating func ingest(_ sample: PlaybackNetworkSample, spiderProxy: Bool = false) -> PlaybackBufferPolicy {
         if sample.playing { hasPlayed = true }
 
         // A stall or an empty buffer is a fact, not a reading, so it does not wait for a run.
@@ -368,7 +379,8 @@ public struct PlaybackNetworkMonitor: Sendable {
         return PlaybackBufferPolicy.policy(for: state, kind: sample.kind,
                                            variantCount: sample.variantCount,
                                            viewerChoseQuality: sample.viewerChoseQuality,
-                                           rate: sample.rate)
+                                           rate: sample.rate,
+                                           spiderProxy: spiderProxy)
     }
 
     /// Names what is limiting playback, so a log line says which case this is.
@@ -457,7 +469,7 @@ public enum PlaybackPrefetchGate {
         }
         // Do not spend a source request on the next episode while this one is struggling.
         guard state >= .normal else { return false }
-        return handoff - position <= leadSeconds
+        return healthyShort || handoff - position <= leadSeconds
     }
 }
 

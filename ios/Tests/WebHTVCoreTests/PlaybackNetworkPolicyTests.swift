@@ -325,6 +325,10 @@ func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
     #expect(PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 90, endingSeconds: 0,
                                                 state: .normal, alreadyHolding: false,
                                                 playing: true, bufferAhead: 6))
+    // W-376: 105-180 s short episodes resolve at 10 s too instead of waiting for the 90 s tail window.
+    #expect(PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 150, endingSeconds: 0,
+                                                state: .normal, alreadyHolding: false,
+                                                playing: true, bufferAhead: 6))
     #expect(PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 13, endingSeconds: 0,
                                                 state: .normal, alreadyHolding: false,
                                                 playing: true, bufferAhead: 3))
@@ -340,6 +344,18 @@ func aDirectStreamCanBeReadyAtAnEarlyHandoff(host: String) {
     #expect(!PlaybackPrefetchGate.shouldPrefetch(position: 10, duration: 240, endingSeconds: 160,
                                                  state: .good, alreadyHolding: false,
                                                  playing: true, bufferAhead: 30))
+}
+
+@Test func spiderProxyForwardBufferStaysAboveRiskAndLeavesQueueIdle() {
+    let oneX = PlaybackBufferPolicy.policy(for: .normal, kind: .onDemand, variantCount: 0,
+                                           rate: 1, spiderProxy: true)
+    let twoX = PlaybackBufferPolicy.policy(for: .poor, kind: .onDemand, variantCount: 0,
+                                           rate: 2, spiderProxy: true)
+    let live = PlaybackBufferPolicy.policy(for: .normal, kind: .liveOrUnknown, variantCount: 0,
+                                           rate: 1, spiderProxy: true)
+    #expect(oneX.forwardBufferSeconds == 15 && oneX.forwardBufferSeconds > PlaybackNetworkThresholds.riskBufferSeconds)
+    #expect(twoX.forwardBufferSeconds == 30)
+    #expect(live.forwardBufferSeconds == 0)
 }
 
 @Test func onlyDirectMediaWithoutCredentialsCanStartEarlier() {

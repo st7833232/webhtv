@@ -6711,13 +6711,18 @@ struct EpisodeSteps: Equatable {
         lastSkip = nil
         guard Self.ignoresLowData || !Self.path.currentPath.isConstrained else { return skipped("lowData", episode: episode) }
         if let skip = NextEpisodeContent.eligible(source) {
-            // Only the next episode of an address this one was served as a whole MP4 through, so no
-            // other spider proxy (DASH, YouTube) is asked for anything. The script always fetches all
-            // of it: this episode's size stands in for the next one's.
-            guard skip == .localProxy, SpiderProxyServer.serves(source), let currentURL,
-                  let bytes = SpiderProxyServer.shared.wholeMP4Bytes(of: currentURL)
+            // Only the next episode of an address this one was served as an MP4 through, so no other
+            // spider proxy (DASH, YouTube) is asked for anything. A whole-MP4 script fetches all of it;
+            // a ranged 206 MP4 script warms only the first 512 KB into `SpiderProxyServer`'s RAM (W-376).
+            guard skip == .localProxy, SpiderProxyServer.serves(source), let currentURL
             else { return skipped(skip.reason, episode: episode) }
-            guard bytes <= NextEpisodeContent.byteLimit else { return skipped("warm: over 20 MB", episode: episode) }
+            if let bytes = SpiderProxyServer.shared.wholeMP4Bytes(of: currentURL) {
+                guard bytes <= NextEpisodeContent.byteLimit else { return skipped("warm: over 20 MB", episode: episode) }
+                return warm(identity, source: source, episode: episode)
+            }
+            guard SpiderProxyServer.shared.servesRangedMP4(currentURL) else {
+                return skipped(skip.reason, episode: episode)
+            }
             return warm(identity, source: source, episode: episode)
         }
         let folder = Self.root.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -7840,7 +7845,8 @@ struct EpisodeSteps: Equatable {
         )
 
         let was = network.state
-        let changed = apply(network.ingest(sample), to: item)
+        let spiderProxy = (item.asset as? AVURLAsset).map { SpiderProxyServer.serves($0.url) } ?? false
+        let changed = apply(network.ingest(sample, spiderProxy: spiderProxy), to: item)
         worstState = min(worstState, network.state)
         let reading = PlaybackNetworkMonitor.limit(of: sample)
         if reading != .healthy { limitSamples[reading, default: 0] += 1 }
@@ -8492,8 +8498,9 @@ struct EpisodeSteps: Equatable {
             router.giveUp(.source("無法播放：這一集的來源連續兩次回應 HTTP \(knownFailure)"))
             return
         }
-        SpiderProxyServer.shared.beginPlaybackItem()
-        router.open(PlaybackLoadRequest(target: PlaybackTarget(url: content.url ?? url, headers: headers),
+        let targetURL = content.url ?? url
+        SpiderProxyServer.shared.beginPlaybackItem(keeping: targetURL)
+        router.open(PlaybackLoadRequest(target: PlaybackTarget(url: targetURL, headers: headers),
                                         startSeconds: start, rate: chosenRate, autoplay: autoplay,
                                         title: title, history: record), freshEngine: freshEngineOnce)
         freshEngineOnce = false
@@ -8856,6 +8863,13 @@ struct EpisodeSteps: Equatable {
         // connection to a bad picture for the whole episode. Nothing `PlaybackBufferPolicy` returns
         // can raise it off zero — `noStateEverCapsPeakBitRate` is that assertion.
         item.preferredPeakBitRate = 0
+        // W-376: a spider's loopback proxy caps AVPlayer's read-ahead like MPV's `cache-secs=10` so the
+        // site's serial Python queue goes idle once buffered instead of competing with the next episode.
+        if SpiderProxyServer.serves(request.target.url) {
+            let capped = PlaybackBufferPolicy.policy(for: .normal, kind: .onDemand, variantCount: 0,
+                                                     rate: Double(request.rate), spiderProxy: true)
+            item.preferredForwardBufferDuration = capped.forwardBufferSeconds
+        }
         // `preferredForwardBufferDuration` is deliberately **not** set here. Until the item is ready
         // its duration is unknown, and live playback must not inherit a minute of VOD buffering; the
         // first sampler tick applies the policy once the runtime can actually be read. That also

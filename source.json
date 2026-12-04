@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.126",
+          "date": "2026-12-04",
+          "localizedDescription": "試驗功能：\n- 恢復「執行原版 JAR 爬蟲（試驗）」與內建的 Java 執行環境（設定中開啟，預設關閉）。\n- App 內附上各元件的完整授權文字與原始碼說明。\n\n儲存空間：\n- 「清除無效檔案」不再刪除 JAR 爬蟲的轉換快取，避免每次重新轉換。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.126-b127/WebHTV-0.1.126-127.ipa",
+          "size": 51274812,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.125",
           "date": "2026-12-03",
           "localizedDescription": "試驗功能：\n- 暫時移除「執行原版 JAR 爬蟲（試驗）」與內建的 Java 執行環境，安裝檔變小。\n\n儲存空間：\n- 曾開啟該試驗功能留下的快取，可用「清除無效檔案」清除。\n",

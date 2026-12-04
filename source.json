@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.128",
+          "date": "2026-12-04",
+          "localizedDescription": "播放：\n- 短集影片（約 3 分鐘內）在播放順暢時會更早預先準備下一集，切換時等待更短。\n- 從選集清單點下一集時，沿用已預先準備好的播放網址。\n- 部分新格式影片改由合適的播放器直接開啟，減少起播等待。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.128-b129/WebHTV-0.1.128-129.ipa",
+          "size": 36872486,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.127",
           "date": "2026-12-04",
           "localizedDescription": "試驗功能：\n- 移除「執行原版 JAR 爬蟲（試驗）」與內建的 Java 執行環境，安裝檔變小；爬蟲包站台照常由 App 內建的移植版執行。\n\n儲存空間：\n- 曾開啟該試驗功能留下的快取，可用「清除無效檔案」清除。\n",

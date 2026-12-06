@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.133",
+          "date": "2026-12-06",
+          "localizedDescription": "設定與爬蟲：\n- 多個畫面同時開啟同一個 Python／drpy 站台時，共用同一份腳本下載與執行環境，不再重複下載。\n- 離開頁面或切換請求時，不再中斷其他畫面正在進行的腳本下載，也不會誤顯示為站台錯誤或計入站台失敗。\n- Python 爬蟲腳本下載被系統中斷時會自動重試一次；仍失敗時提示「下載已中斷，請重新整理後再試一次」。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.133-b134/WebHTV-0.1.133-134.ipa",
+          "size": 36914888,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.132",
           "date": "2026-12-06",
           "localizedDescription": "設定與爬蟲：\n- 首頁站台下拉重新整理腳本時，保留目前選擇的分類與篩選；新版腳本已不提供的分類或篩選才會改回預設。\n- 重新整理期間保留原本的列表，新資料載入完成才替換；重新整理失敗時顯示錯誤提示，原本的內容不會消失。\n",

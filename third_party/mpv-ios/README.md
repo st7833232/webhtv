@@ -56,6 +56,17 @@ build has to change both files.
   `763a7fa17a1d66ebf29b8fe2fb46c15769d3a12e`);
   `docs/IOS-POC-24-audio-session-ownership.md` records the research and what
   WebHTV changed.
+- `patches/libmpv/0003-player-add-ios-sample-buffer-option.patch` and
+  `0005-player-add-apple-gpu-pip.patch` … `0010-causal-apple-pip-inline-frame-probe.patch`
+  (W-378) are copied unchanged from Soupy-dev/MPVKit (`eclipse-mpv-metal`,
+  head `4410f4665eb137e72fb96a09f9d1542809842c4a`; per-file commits in the lock).
+  They add the Apple gpu-next IOSurface PiP sink: `include/mpv/apple_pip.h`,
+  the `mpv_apple_pip_*` API and `video/out/apple_pip_metal.m`, so Picture in
+  Picture can take frames from the same `gpu-next` output instead of switching
+  `vo`. The new C files are LGPL-2.1-or-later and the feature needs no
+  `enable-gpl`. `patches/buildscripts/0004-enable-apple-gpu-pip.patch` builds
+  with `-Dapple-gpu-pip=enabled`, so a missing dependency fails the build.
+  `docs/W-378-ios-mpv-pip-without-vo-switch.md` records the research.
 - `patches/buildscripts/0001-restore-prebuilt-ffmpeg.patch` changes the
   recipe to restore FFmpeg from the 1.0.0 `FFmpeg-all.zip` instead of
   compiling it, so libmpv is the only thing built.

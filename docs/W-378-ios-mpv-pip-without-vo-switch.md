@@ -126,7 +126,27 @@
 - c1：revert lock、patch 與 workflow；舊的 artifact `mpvkit-1.0.0-webhtv.2` 保留不動。
 - c2、c3：各自 `git revert`。c3 失敗時自動退回舊路徑，不需要發佈新版即可降級。
 
+## 7. c1 實作紀錄（2026-12-06，使用者核准「開始實作」）
+
+- 加入（不改內容）：`third_party/mpv-ios/patches/libmpv/0003-player-add-ios-sample-buffer-option.patch`、`0005`…`0010`，各檔的上游 commit 與 sha256 記在 `third_party/mpv-ios-lock.json` 的 `patches.apple_pip`。
+- 新增 `third_party/mpv-ios/patches/buildscripts/0004-enable-apple-gpu-pip.patch`：recipe 的 libmpv meson 參數加上 `-Dapple-gpu-pip=enabled`。0005 預設為 `auto`，相依缺少時會默默關閉；改成 `enabled` 讓缺少時建置失敗。
+- `ios-libmpv-build.yml`：
+  - 驗證 apple_pip patch 的雜湊並複製到 recipe 的 patch 目錄，套用 buildscripts 0004。
+  - 建置後確認原始碼含 `include/mpv/apple_pip.h`、`mpv_apple_pip_submit_target`、`apple_pip_metal.m`。
+  - 與上游產物比對時新增具名例外：
+    - 設定字串中的 `-Dapple-gpu-pip=enabled`、功能清單中的 `apple-gpu-pip`。
+    - 名稱含 `apple_pip` 的 archive 成員與定義符號（`mpv_apple_pip_*`、`apple_pip_metal_*`）。
+    - 經 `*apple_pip*`、`vo_gpu_next.c.o`、`player_client.c.o` 引入的未定義符號，列在 compare 報告中。
+  - 每個例外都有對應的「確實存在」正向檢查；其餘部分仍須與上游完全一致。
+  - 發佈步驟只在 `ios-poc` 執行，在開發分支執行不會發佈。
+- 本機驗證（L1）：
+  - mpv `41f6a645068483470267271e1d09966ca3b9f413` 依 recipe 的檔名排序（`base.swift` 第 125–134 行，`contentsOfDirectory(...).sorted()` 後逐一 `git apply`），依序套用 recipe 的 0002、0003，WebHTV 的 0001、0004，以及本次 7 個 patch，全部成功。
+  - recipe（`9d057f9c19fa704e242b199d26bc6c5cf23dd5d6`）套用 buildscripts 0001 後，0004 也能乾淨套用。
+  - workflow YAML 可正常解析。
+- 尚未完成：L3 CI 編譯（在開發分支手動觸發 `ios-libmpv-build.yml`）。
+- `third_party/mpv-ios/MANIFEST.sha256` 不在本 guard 的範圍內，另以一個 commit 重新產生。原本就漏了 W-262 的 `buildscripts/0003-enable-vvc-decoder.patch` 與 `ffmpeg/0007-…bvc2…patch`，重新產生時一併補上。
+
 ## Recovery anchor
 
-- 狀態：研究完成；第三階段計畫完成（第 6 節），等待使用者核准 c1 才開始動 libmpv。第一、二階段由使用者決定略過。
-- 下一步：取得「開始實作 c1」的核准後，開 W-378c1 upstream guard，加入 patch 並在分支上跑 libmpv build workflow。
+- 狀態：c1 程式與 workflow 修改完成，本機 `git apply` 驗證通過，尚未在 CI 編譯。第一、二階段由使用者決定略過。
+- 下一步：推送開發分支，在該分支以 workflow_dispatch 觸發 `ios-libmpv-build.yml`，讀取 compare 報告。

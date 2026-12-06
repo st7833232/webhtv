@@ -1,0 +1,13 @@
+diff --git a/Sources/BuildScripts/XCFrameworkBuild/main.swift b/Sources/BuildScripts/XCFrameworkBuild/main.swift
+index ff817ed..d7e4c08 100644
+--- a/Sources/BuildScripts/XCFrameworkBuild/main.swift
++++ b/Sources/BuildScripts/XCFrameworkBuild/main.swift
+@@ -390,6 +390,8 @@ private class BuildMPV: BaseBuild {
+             "-Duchardet=enabled",
+             "-Dvulkan=enabled",
+             "-Dmoltenvk=enabled",  // from patch option
++            // WebHTV W-378: the Apple gpu-next IOSurface PiP sink (patches 0005-0010); enabled, not auto, so a missing dependency fails the build.
++            "-Dapple-gpu-pip=enabled",
+ 
+             "-Djavascript=disabled",
+             "-Dzimg=disabled",

@@ -43,6 +43,54 @@
       "path": "third_party/mpv-ios/patches/buildscripts/0001-restore-prebuilt-ffmpeg.patch",
       "sha256": "376301f5f42ed082855c3877108e55029f1d25b33f4d7620f721eac592bff942",
       "note": "Restores FFmpeg from the 1.0.0 FFmpeg-all.zip instead of rebuilding it, so libmpv is the only thing compiled."
+    },
+    "apple_pip": {
+      "source": "https://github.com/Soupy-dev/MPVKit",
+      "source_branch": "eclipse-mpv-metal",
+      "source_head": "4410f4665eb137e72fb96a09f9d1542809842c4a",
+      "source_dir": "Sources/BuildScripts/patch/libmpv",
+      "files": [
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0003-player-add-ios-sample-buffer-option.patch",
+          "sha256": "3d52689af1a16359baf0707f8573abdef08954fea4d34a4f33f2856f2e93473c",
+          "upstream_commit": "63ef1aac838094280be929b049aaaabdf16bf2fb"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0005-player-add-apple-gpu-pip.patch",
+          "sha256": "e29bc0b5de604e19b630182eccd4224f656d6bcc4a686e934d0fc5c9b4e0c079",
+          "upstream_commit": "29d74a1f022bd68f834e27be299763d01cd95c09"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0006-apple-pip-async-metal-blit.patch",
+          "sha256": "7645916fb1645029bde2564c260445cdb6b7ec6cc546246d6270ba39653d78bd",
+          "upstream_commit": "29d74a1f022bd68f834e27be299763d01cd95c09"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0007-harden-apple-pip-readiness.patch",
+          "sha256": "13472dad7ba94ec49e0f0e2e3f6f0e80422108f048eb9e1ed9ae659f9a6377dc",
+          "upstream_commit": "29d74a1f022bd68f834e27be299763d01cd95c09"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0008-serialize-apple-pip-restore-callback.patch",
+          "sha256": "dab4abd4a184998359380824592b257a4960d9ba940546387d1d81ebdb3266c2",
+          "upstream_commit": "29d74a1f022bd68f834e27be299763d01cd95c09"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0009-cache-apple-pip-targets.patch",
+          "sha256": "bfb3e17f779262e57da92a3501630e6340383d8145c092995cfc6d4038a95f81",
+          "upstream_commit": "075b8eda411219ada4025541615a58ad65f6ef0a"
+        },
+        {
+          "path": "third_party/mpv-ios/patches/libmpv/0010-causal-apple-pip-inline-frame-probe.patch",
+          "sha256": "e27b0a76e0eb7bd77c34a2d339440d8694d0e153355054afcfada46fdca9b477",
+          "upstream_commit": "075b8eda411219ada4025541615a58ad65f6ef0a"
+        }
+      ],
+      "buildscripts": {
+        "path": "third_party/mpv-ios/patches/buildscripts/0004-enable-apple-gpu-pip.patch",
+        "sha256": "e6403bba4f7c67049f3cd0f495ccd81317f84d3112c614d76794c72c343d667b"
+      },
+      "note": "W-378c1. Copied unchanged from the source at its upstream commits into the recipe's patch directory, so the recipe applies them in file-name order with the WebHTV 0001 and 0004: 0003-player-add-ios-sample-buffer-option (meson option only, context for 0005), then 0005-0010 after 0004-ao-app-owned-audio-session. Adds the Apple gpu-next IOSurface PiP sink (public header include/mpv/apple_pip.h, mpv_apple_pip_* API, video/out/apple_pip_metal.m); new C files are LGPL-2.1-or-later and the feature does not need -Dgpl. buildscripts/0004 sets -Dapple-gpu-pip=enabled after 0001-restore-prebuilt-ffmpeg so a missing dependency fails the build. The source's 0001 MoltenVK context, 0004 and 0011-0016 are not taken. All seven apply cleanly to mpv 41f6a645068483470267271e1d09966ca3b9f413 with the recipe's 0002, 0003 and the WebHTV 0001 and 0004 (checked with git apply on 2026-12-06; see docs/W-378-ios-mpv-pip-without-vo-switch.md section 6)."
     }
   },
   "dependencies": [

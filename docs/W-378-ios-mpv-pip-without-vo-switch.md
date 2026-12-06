@@ -232,11 +232,11 @@
   4. `drawableSize` ≤1 照舊丟棄（mpv PR 13651）。
 - 死結評估：主執行緒不會同步等待 mpv。`MPVEngine.swift` 內的 `.sync` 只用在 renderer 自己的 queue，而且是由 core queue 呼叫。`vo` 的設定都在 core queue 以 async 發出。逾時退回確保 mpv 不會卡住。
 - 驗證：
-  - L3：以不發佈的 `ios16-compat-check` 在開發分支編譯。
+  - L3：通過。不發佈的 `ios16-compat-check` run `47660009924`（commit `3f705f73`），`BUILD SUCCEEDED`，`MPVEngine.swift` 沒有警告。
   - L5（實機）：MPV 播放中退到背景開子母畫面 20 次以上不閃退；前景與背景來回切換 20 次不閃退；旋轉與結束子母畫面後畫面正常；log 中沒有或很少出現 `main busy`。
 - 回復：`git revert`。
 
 ## Recovery anchor
 
-- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（§10）；W-378a 程式完成，待 L3 與 L5。
+- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（138，`1ee694c6`）；W-378a 程式完成、L3 通過，待授權發佈與 L5。
 - 下一步：L3 通過後，經使用者授權推送 `ios-poc` 並發佈，再由使用者實機驗收。

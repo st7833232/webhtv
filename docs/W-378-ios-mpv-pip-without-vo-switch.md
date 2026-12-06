@@ -151,9 +151,13 @@
     2. framework 多了 `Headers/mpv/apple_pip.h`。上游的 module map 是 `umbrella "."`，這個標頭會進入 `Libmpv` 模組，App 可以直接 `import Libmpv` 使用。改為具名例外，並加上存在檢查。
     3. 「WebHTV audio session option」誤判為 no。`strings | grep -qx` 在 `pipefail` 下，grep 提早結束會讓 producer 收到 SIGPIPE；本機以 `seq 1 200000 | grep -qx 5` 重現同樣的 no。改用不加 `-q` 的 `grep -x … >/dev/null`。同類的 API 檢查也一併改掉。
   - 經 PiP 成員改變的未定義符號（CoreFoundation、IOSurface、Metal、libplacebo 等）已列在報告中，並且都落在具名例外內。
+- L3 第二次（run `47652590734`，開發分支 `59ac242a`）：**全部通過**。
+  - compare 報告中所有項目都是 same。
+  - 產物 `Libmpv.xcframework.zip` 為 3,590,630 bytes，sha256 `061db547d0308086a21a259a79cfe715df7aff0068dcad0acb006e896aa0f0e3`。這只是 Actions 產物，沒有發佈 release。
+  - c1 的 L3 完成。
 - `third_party/mpv-ios/MANIFEST.sha256` 不在本 guard 的範圍內，另以一個 commit 重新產生。原本就漏了 W-262 的 `buildscripts/0003-enable-vvc-decoder.patch` 與 `ffmpeg/0007-…bvc2…patch`，重新產生時一併補上。
 
 ## Recovery anchor
 
-- 狀態：c1 程式與 workflow 修改完成，本機 `git apply` 驗證通過，尚未在 CI 編譯。第一、二階段由使用者決定略過。
-- 下一步：推送開發分支，在該分支以 workflow_dispatch 觸發 `ios-libmpv-build.yml`，讀取 compare 報告。
+- 狀態：c1 完成，L1 與 L3 都通過（run `47652590734`）。第一、二階段由使用者決定略過。
+- 下一步（c2，需要使用者授權發佈）：把 lock 的 `artifact.release_tag` 改成 `mpvkit-1.0.0-webhtv.3`，與 c1 一起推到 `ios-poc`，讓 workflow 發佈 prerelease；再把 `ios/Vendor/MPVKit/Package.swift` 第 302–305 行與 lock 的 artifact 欄位指向新的 release。

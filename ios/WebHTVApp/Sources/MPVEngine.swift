@@ -381,12 +381,95 @@ private final class MPVSampleBufferView: UIView {
 
 /// MPVKit's demo layer override: MoltenVK sets `drawableSize` to 1×1 to force a presentation to
 /// complete, which flickers and can leave the layer stuck there (mpv PR 13651).
+///
+/// W-378a: MoltenVK also configures the layer from mpv's VO thread (`MVKSwapchain::initCAMetalLayer`,
+/// v1.4.2 on iOS: the ten properties below). Each write there opens an implicit Core Animation
+/// transaction that the thread commits only as it exits — when `vo` changes, as PiP opens — and that
+/// commit lays out UIKit off the main thread: "Modifications to the layout engine must not be
+/// performed from a background thread". Off the main thread, a write that changes nothing is
+/// dropped, and the rest are made on the main thread, waited for. Past `mainWait` (the main thread
+/// busy) the write is made in place as before, so mpv never hangs on it.
 private final class MPVMetalLayer: CAMetalLayer {
+    private static let mainWait: DispatchTimeInterval = .milliseconds(100)
+
     override var drawableSize: CGSize {
         get { super.drawableSize }
         set {
-            if Int(newValue.width) > 1, Int(newValue.height) > 1 { super.drawableSize = newValue }
+            guard Int(newValue.width) > 1, Int(newValue.height) > 1 else { return }
+            write(unchanged: newValue == super.drawableSize) { super.drawableSize = newValue }
         }
+    }
+    override var device: (any MTLDevice)? {
+        get { super.device }
+        set { write(unchanged: newValue === super.device) { super.device = newValue } }
+    }
+    override var pixelFormat: MTLPixelFormat {
+        get { super.pixelFormat }
+        set { write(unchanged: newValue == super.pixelFormat) { super.pixelFormat = newValue } }
+    }
+    override var maximumDrawableCount: Int {
+        get { super.maximumDrawableCount }
+        set { write(unchanged: newValue == super.maximumDrawableCount) { super.maximumDrawableCount = newValue } }
+    }
+    override var framebufferOnly: Bool {
+        get { super.framebufferOnly }
+        set { write(unchanged: newValue == super.framebufferOnly) { super.framebufferOnly = newValue } }
+    }
+    override var colorspace: CGColorSpace? {
+        get { super.colorspace }
+        set { write(unchanged: newValue == super.colorspace) { super.colorspace = newValue } }
+    }
+    override var minificationFilter: CALayerContentsFilter {
+        get { super.minificationFilter }
+        set { write(unchanged: newValue == super.minificationFilter) { super.minificationFilter = newValue } }
+    }
+    override var magnificationFilter: CALayerContentsFilter {
+        get { super.magnificationFilter }
+        set { write(unchanged: newValue == super.magnificationFilter) { super.magnificationFilter = newValue } }
+    }
+    override var contentsGravity: CALayerContentsGravity {
+        get { super.contentsGravity }
+        set { write(unchanged: newValue == super.contentsGravity) { super.contentsGravity = newValue } }
+    }
+    override var isOpaque: Bool {
+        get { super.isOpaque }
+        set { write(unchanged: newValue == super.isOpaque) { super.isOpaque = newValue } }
+    }
+
+    private func write(unchanged: Bool, _ apply: @escaping () -> Void) {
+        if Thread.isMainThread { return apply() }
+        guard !unchanged else { return }
+        let job = MainThreadLayerWrite(apply)
+        DispatchQueue.main.async { job.runIfFirst() }
+        guard job.done.wait(timeout: .now() + Self.mainWait) == .timedOut else { return }
+        // The main thread did not get to it: whoever claims it first makes the write.
+        guard job.claim() else { return job.done.wait() }
+        apply()
+        Task { @MainActor in PlaybackSession.log.notice("[playback] mpv layer write made off the main thread (main busy)") }
+    }
+}
+
+/// W-378a: one layer write handed to the main thread, made once — there, or by the waiting thread
+/// if the main thread is too late.
+private final class MainThreadLayerWrite: @unchecked Sendable {
+    let done = DispatchSemaphore(value: 0)
+    private let apply: () -> Void
+    private let lock = NSLock()
+    private var claimed = false
+
+    init(_ apply: @escaping () -> Void) { self.apply = apply }
+
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !claimed else { return false }
+        claimed = true
+        return true
+    }
+
+    func runIfFirst() {
+        guard claim() else { return }
+        apply()
+        done.signal()
     }
 }
 

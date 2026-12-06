@@ -220,7 +220,23 @@
 - 使用者決定（方案 A）：退回 c3 的 App 程式。`MPVEngine.swift` 還原為 `b61553cc` 的內容，回到 0.1.135 的 SW 切換路徑。c1、c2（webhtv.3 libmpv）保留，未使用 PiP API 時行為不變。
 - 結論：在 iOS 上以背景 GPU 餵子母畫面不可行，第三階段終止。閃退改回第一階段（W-378a）處理；切換時的停頓源自背景不能使用 GPU，只能評估縮短。
 
+## 11. W-378a 修正開啟子母畫面時的閃退（2026-12-06，使用者「A 然後修正閃退問題」）
+
+- 依第 4 節第一階段實作，只改 `MPVMetalLayer`（`ios/WebHTVApp/Sources/MPVEngine.swift`）。
+- 覆寫的屬性：依 MoltenVK v1.4.2 `MVKSwapchain::initCAMetalLayer` 與 `CAMetalLayer+MoltenVK.m` 在 iOS 上實際寫入的 10 個屬性：`drawableSize`、`device`、`pixelFormat`、`maximumDrawableCount`、`minificationFilter`、`magnificationFilter`、`contentsGravity`、`framebufferOnly`、`opaque`、`colorspace`。
+  - `displaySyncEnabledMVK`、`wantsExtendedDynamicRangeContentMVK` 在 iOS 是空操作；`setHDRMetadataEXT` 的 `EDRMetadata` 只在 macOS（`#if MVK_MACOS`）。
+- 行為：
+  1. 在主執行緒：照常寫入。
+  2. 在背景執行緒、值與目前相同：略過，不開 transaction。
+  3. 在背景執行緒、值不同：派到主執行緒寫入並等待，最多 100 ms。逾時則在原執行緒寫入（與修正前相同），並記 `[playback] mpv layer write made off the main thread (main busy)`。同一筆寫入以 claim 保證只做一次，避免逾時後主執行緒再寫入舊值。
+  4. `drawableSize` ≤1 照舊丟棄（mpv PR 13651）。
+- 死結評估：主執行緒不會同步等待 mpv。`MPVEngine.swift` 內的 `.sync` 只用在 renderer 自己的 queue，而且是由 core queue 呼叫。`vo` 的設定都在 core queue 以 async 發出。逾時退回確保 mpv 不會卡住。
+- 驗證：
+  - L3：以不發佈的 `ios16-compat-check` 在開發分支編譯。
+  - L5（實機）：MPV 播放中退到背景開子母畫面 20 次以上不閃退；前景與背景來回切換 20 次不閃退；旋轉與結束子母畫面後畫面正常；log 中沒有或很少出現 `main busy`。
+- 回復：`git revert`。
+
 ## Recovery anchor
 
-- 狀態：c1、c2 保留；c3 已退回（§10），App 回到 SW 切換路徑。
-- 下一步：W-378a 修正開啟子母畫面時的閃退（只改 App）。
+- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（§10）；W-378a 程式完成，待 L3 與 L5。
+- 下一步：L3 通過後，經使用者授權推送 `ios-poc` 並發佈，再由使用者實機驗收。

@@ -301,8 +301,8 @@ let package = Package(
 
         .binaryTarget(
             name: "Libmpv",
-            url: "https://github.com/st7833232/webhtv/releases/download/mpvkit-1.0.0-webhtv.2/Libmpv.xcframework.zip",
-            checksum: "0125a94291320b6ee0c7d5730809c3871db7edc372dc8eb409979e63e28be1e8"
+            url: "https://github.com/st7833232/webhtv/releases/download/mpvkit-1.0.0-webhtv.3/Libmpv.xcframework.zip",
+            checksum: "76f337841e288c444247935766046a2ed241d8cc7879777d50981695f403745b"
         ),
         //AUTO_GENERATE_TARGETS_END//
     ]

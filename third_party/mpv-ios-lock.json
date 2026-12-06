@@ -261,10 +261,10 @@
   "artifact": {
     "release_tag": "mpvkit-1.0.0-webhtv.3",
     "name": "Libmpv.xcframework.zip",
-    "url": "https://github.com/st7833232/webhtv/releases/download/mpvkit-1.0.0-webhtv.2/Libmpv.xcframework.zip",
-    "bytes": 3553641,
-    "sha256": "0125a94291320b6ee0c7d5730809c3871db7edc372dc8eb409979e63e28be1e8",
-    "release_commit": "f2dc8e659972f8227e6b21ce5349927563b8d06f",
+    "url": "https://github.com/st7833232/webhtv/releases/download/mpvkit-1.0.0-webhtv.3/Libmpv.xcframework.zip",
+    "bytes": 3590733,
+    "sha256": "76f337841e288c444247935766046a2ed241d8cc7879777d50981695f403745b",
+    "release_commit": "3138a7793ef2d0b7a975718c8c2880b671247ee0",
     "run": "https://github.com/st7833232/webhtv/actions/runs/36118969804",
     "slices": [
       "ios-arm64",

@@ -157,7 +157,17 @@
   - c1 的 L3 完成。
 - `third_party/mpv-ios/MANIFEST.sha256` 不在本 guard 的範圍內，另以一個 commit 重新產生。原本就漏了 W-262 的 `buildscripts/0003-enable-vvc-decoder.patch` 與 `ffmpeg/0007-…bvc2…patch`，重新產生時一併補上。
 
+## 8. c2 紀錄（2026-12-06，使用者授權「推送 ios-poc 並發佈 libmpv webhtv.3」）
+
+- c2a：lock 的 `artifact.release_tag` 改為 `mpvkit-1.0.0-webhtv.3`（`3138a779`），連同 c1 一起 fast-forward 推到 `ios-poc`（`8adbe78a..3138a779`）。
+- push 觸發 `ios-libmpv-build` run `47653633740`，成功並發佈 prerelease `mpvkit-1.0.0-webhtv.3`（target `3138a7793ef2d0b7a975718c8c2880b671247ee0`）。
+  - 資產：`Libmpv.xcframework.zip` 3,590,733 bytes，sha256 `76f337841e288c444247935766046a2ed241d8cc7879777d50981695f403745b`。下載後重算的 sha256 與 build manifest 一致。
+  - 兩個 slice 都含 `Headers/mpv/apple_pip.h`。
+- c2b：`ios/Vendor/MPVKit/Package.swift` 的 `Libmpv` binaryTarget，與 lock 的 `artifact`（url、bytes、sha256、release_commit），改為指向 webhtv.3。App 程式未改，PiP 仍走舊的 SW 切換路徑，直到 c3。
+- 驗證：L3 為 libmpv 本身的 CI（run `47653633740`）。App 使用新 libmpv 的編譯，要等下一次 App 建置才會驗證。
+- 回復：把 Package.swift 與 lock 的 artifact 改回 webhtv.2（url `…/mpvkit-1.0.0-webhtv.2/…`，checksum `0125a94291320b6ee0c7d5730809c3871db7edc372dc8eb409979e63e28be1e8`）。webhtv.2 的 release 保留不動。
+
 ## Recovery anchor
 
-- 狀態：c1 完成，L1 與 L3 都通過（run `47652590734`）。第一、二階段由使用者決定略過。
-- 下一步（c2，需要使用者授權發佈）：把 lock 的 `artifact.release_tag` 改成 `mpvkit-1.0.0-webhtv.3`，與 c1 一起推到 `ios-poc`，讓 workflow 發佈 prerelease；再把 `ios/Vendor/MPVKit/Package.swift` 第 302–305 行與 lock 的 artifact 欄位指向新的 release。
+- 狀態：c1、c2 完成。App 已連結 libmpv `mpvkit-1.0.0-webhtv.3`（含 Apple PiP sink），行為未變。
+- 下一步（c3）：在 `MPVEngine.swift` 實作 IOSurface sink 的 PiP 路徑，取代切換 `vo`，並保留舊路徑作為退回；需要 App 編譯與實機驗證。

@@ -259,7 +259,7 @@
     "note": "The recipe runs tools with its own PATH and installs the newest meson from Homebrew if none is on it, so the workflow links the pinned meson into /opt/homebrew/bin and checks the version before building."
   },
   "artifact": {
-    "release_tag": "mpvkit-1.0.0-webhtv.2",
+    "release_tag": "mpvkit-1.0.0-webhtv.3",
     "name": "Libmpv.xcframework.zip",
     "url": "https://github.com/st7833232/webhtv/releases/download/mpvkit-1.0.0-webhtv.2/Libmpv.xcframework.zip",
     "bytes": 3553641,

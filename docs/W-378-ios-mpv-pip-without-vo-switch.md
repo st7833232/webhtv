@@ -236,7 +236,24 @@
   - L5（實機）：MPV 播放中退到背景開子母畫面 20 次以上不閃退；前景與背景來回切換 20 次不閃退；旋轉與結束子母畫面後畫面正常；log 中沒有或很少出現 `main busy`。
 - 回復：`git revert`。
 
+## 12. W-378a2：0.1.138 仍閃退（2026-12-06，使用者回報同一個堆疊）
+
+- 問題：0.1.138（139）開啟子母畫面仍閃退，堆疊與修正前相同（`_pthread_start` 執行緒結束 → QuartzCore commit → `UIView layoutSublayersOfLayer` → CoreAutoLayout 例外）。
+- 原因（L1，MoltenVK v1.4.2 原始碼）：
+  1. `MVKQueuePresentSurfaceSubmission`（`MVKQueue.mm:846`）每次 present 都呼叫 `MVKSwapchain::setLayerNeedsDisplay`，對 layer 執行 `setNeedsDisplay`（或 `setNeedsDisplayInRect:`）。它在呼叫 `vkQueuePresentKHR` 的執行緒上，也就是 mpv 的 VO 執行緒。
+  2. W-378a 只攔截 `initCAMetalLayer` 的 10 個屬性，沒有攔截這個呼叫。VO 執行緒從第一幀起就帶著未提交的隱含 transaction，在切換 `vo` 時結束並提交，與 W-378a 之前相同。
+  3. 次要缺口：100 ms 逾時後在原執行緒寫入，會重新打開同一種 transaction。
+- 修正（`MPVMetalLayer`）：
+  1. 覆寫 `setNeedsDisplay()` 與 `setNeedsDisplay(_:)`：只在主執行緒呼叫 `super`，背景執行緒直接略過。Metal layer 的畫面來自 present 的 drawable，不經 `display`；修正前這個標記在 VO 結束前也從未提交，略過不改變播放中的畫面。
+  2. 屬性寫入改為 `DispatchQueue.main.sync`，移除逾時與原地寫入，刪除 `MainThreadLayerWrite`。
+- 死結評估：主執行緒不同步等待 mpv。所有 `mpv_*` 呼叫都在 `mpv.engine` queue 以 async 發出；`mpv_initialize` 在主執行緒，但沒有 `force-window`，此時不建立 VO。主執行緒繁忙只會延後 VO 初始化，不會卡死。
+- 不採用：將 mpv 改畫在獨立子 layer（網路上另一個 iOS mpv 專案的做法）。背景執行緒的隱含 transaction 提交時仍會走整個視窗的 layer tree，無法排除 UIKit 版面在背景執行緒執行；從源頭不開 transaction 才能完整阻斷。
+- 驗證：
+  - L3：待 `ios16-compat-check`。
+  - L5（實機）：同第 11 節。
+- 回復：`git revert`。
+
 ## Recovery anchor
 
-- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（138，`1ee694c6`）；W-378a 程式完成、L3 通過，待授權發佈與 L5。
+- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（138）；W-378a 已發佈 0.1.138（139），實機仍閃退；W-378a2 程式完成，待 L3。
 - 下一步：L3 通過後，經使用者授權推送 `ios-poc` 並發佈，再由使用者實機驗收。

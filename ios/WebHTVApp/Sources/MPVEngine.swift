@@ -387,10 +387,21 @@ private final class MPVSampleBufferView: UIView {
 /// transaction that the thread commits only as it exits — when `vo` changes, as PiP opens — and that
 /// commit lays out UIKit off the main thread: "Modifications to the layout engine must not be
 /// performed from a background thread". Off the main thread, a write that changes nothing is
-/// dropped, and the rest are made on the main thread, waited for. Past `mainWait` (the main thread
-/// busy) the write is made in place as before, so mpv never hangs on it.
+/// dropped, and the rest are made on the main thread, waited for.
+///
+/// W-378a2: 0.1.138 still crashed. MoltenVK also calls `setNeedsDisplay` on every present
+/// (`MVKQueuePresentSurfaceSubmission`, from `vkQueuePresentKHR` on the VO thread), so the thread
+/// always held an open transaction. A Metal layer's picture is the presented drawable, never
+/// `display`, so off the main thread that call is dropped. And no write is made in place any more:
+/// the 100 ms fallback reopened the same transaction. Waiting for the main thread cannot deadlock,
+/// because the main thread never waits on mpv (every mpv call runs on `mpv.engine`).
 private final class MPVMetalLayer: CAMetalLayer {
-    private static let mainWait: DispatchTimeInterval = .milliseconds(100)
+    override func setNeedsDisplay() {
+        if Thread.isMainThread { super.setNeedsDisplay() }
+    }
+    override func setNeedsDisplay(_ r: CGRect) {
+        if Thread.isMainThread { super.setNeedsDisplay(r) }
+    }
 
     override var drawableSize: CGSize {
         get { super.drawableSize }
@@ -436,40 +447,10 @@ private final class MPVMetalLayer: CAMetalLayer {
         set { write(unchanged: newValue == super.isOpaque) { super.isOpaque = newValue } }
     }
 
-    private func write(unchanged: Bool, _ apply: @escaping () -> Void) {
+    private func write(unchanged: Bool, _ apply: () -> Void) {
         if Thread.isMainThread { return apply() }
         guard !unchanged else { return }
-        let job = MainThreadLayerWrite(apply)
-        DispatchQueue.main.async { job.runIfFirst() }
-        guard job.done.wait(timeout: .now() + Self.mainWait) == .timedOut else { return }
-        // The main thread did not get to it: whoever claims it first makes the write.
-        guard job.claim() else { return job.done.wait() }
-        apply()
-        Task { @MainActor in PlaybackSession.log.notice("[playback] mpv layer write made off the main thread (main busy)") }
-    }
-}
-
-/// W-378a: one layer write handed to the main thread, made once — there, or by the waiting thread
-/// if the main thread is too late.
-private final class MainThreadLayerWrite: @unchecked Sendable {
-    let done = DispatchSemaphore(value: 0)
-    private let apply: () -> Void
-    private let lock = NSLock()
-    private var claimed = false
-
-    init(_ apply: @escaping () -> Void) { self.apply = apply }
-
-    func claim() -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        guard !claimed else { return false }
-        claimed = true
-        return true
-    }
-
-    func runIfFirst() {
-        guard claim() else { return }
-        apply()
-        done.signal()
+        DispatchQueue.main.sync(execute: apply)
     }
 }
 

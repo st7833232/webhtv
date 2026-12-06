@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.136",
+          "date": "2026-12-06",
+          "localizedDescription": "播放器（MPV）：\n- 子母畫面改由播放器原本的 GPU 輸出直接提供畫面，開啟與關閉時不再切換影像輸出，修正 MPV 開啟子母畫面時的閃退，以及前景與背景來回切換時影片與聲音的黑畫面與停頓。\n- 若裝置無法使用新路徑（例如系統不允許背景 GPU 繪製，或 1.5 秒內沒有畫面），會自動改回原本的子母畫面方式，播放不中斷。\n- 內建的 libmpv 更新為 mpvkit-1.0.0-webhtv.3。",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.136-b137/WebHTV-0.1.136-137.ipa",
+          "size": 36971838,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.135",
           "date": "2026-12-06",
           "localizedDescription": "設定與爬蟲：\n- 使用 Python 站台時，最多每 60 秒檢查一次遠端腳本是否更新，以 SHA-256 比對下載內容；內容沒變不會重新載入，自動檢查失敗時保留目前可用的版本。\n- 回到 App 時，若首頁正在瀏覽 Python 站台會檢查一次，有新版就自動重新載入。\n- 設定新增「PY 版本與快取」：顯示各 Python 站台的執行版本 SHA-256、最後下載、載入與檢查時間及錯誤，並可「強制更新所有已載入 PY」。\n",

@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.131",
+          "date": "2026-12-06",
+          "localizedDescription": "設定與爬蟲：\n- 重新整理設定時，設定檔與遠端 Python／drpy 爬蟲腳本會略過快取重新下載，剛更新的腳本可立即生效。\n- 首頁站台下拉重新整理時，Python／drpy 站台會重新載入該站腳本，並重新讀取分類與篩選。\n- 修正重新整理後偶爾仍沿用舊版腳本的問題。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.131-b132/WebHTV-0.1.131-132.ipa",
+          "size": 36894535,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.130",
           "date": "2026-12-04",
           "localizedDescription": "播放：\n- AVPlayer 透過爬蟲本機代理播放時，換下一集的起播等待縮短。\n- 本機代理的分段影片會先暖機開頭一小段，並限制 AVPlayer 的代理緩衝，換集更快。\n",

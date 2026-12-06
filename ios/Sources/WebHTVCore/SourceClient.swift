@@ -452,30 +452,56 @@ public actor SpiderSessionStore {
     }
 
     private var sessions = [Identity: SpiderSession]()
-    private var generation: UInt64 = 0
+    private struct Pending {
+        let id: UUID
+        let task: Task<SpiderSession, Error>
+    }
+    private var pending = [Identity: Pending]()
 
     public init() {}
 
     /// Async since IOS-POC-6B: a drpy site fetches and verifies its engine before it has a runtime.
     /// A `csp_*` site still builds without touching the network.
     public func session(for site: Site, resolver: CSPSourceResolver) async throws -> SpiderSession {
+        try Task.checkCancellation()
         let identity = Identity(site: site, resolver: resolver)
         if let existing = sessions[identity] { return existing }
-        let startedGeneration = generation
-        let session = try await resolver.session(for: site)
-        // An older in-flight download may finish after a refresh. Its original caller can
-        // finish, but it must never populate the new generation's cache.
-        guard generation == startedGeneration else { return session }
-        if let existing = sessions[identity] { return existing }
-        sessions[identity] = session
-        return session
+        let work: Pending
+        if let existing = pending[identity] {
+            work = existing
+        } else {
+            // The producer is independent of any one view's lifetime. Concurrent callers
+            // share it; leaving a view must not cancel another caller's script download.
+            work = Pending(id: UUID(), task: Task {
+                try await resolver.session(for: site)
+            })
+            pending[identity] = work
+        }
+        do {
+            let session = try await work.task.value
+            // Refresh removes the pending identity. An older completion cannot overwrite
+            // a replacement runtime or remove its pending task.
+            if pending[identity]?.id == work.id {
+                sessions[identity] = session
+                pending.removeValue(forKey: identity)
+            }
+            try Task.checkCancellation()
+            return session
+        } catch {
+            if pending[identity]?.id == work.id {
+                pending.removeValue(forKey: identity)
+            }
+            try Task.checkCancellation()
+            throw error
+        }
     }
 
     /// Invalidate only the selected site's runtime for an explicit pull-to-refresh.
     /// Existing holders (e.g. a player or proxy) retain their live instance.
     public func invalidate(site: Site, resolver: CSPSourceResolver) {
-        generation &+= 1
-        sessions.removeValue(forKey: Identity(site: site, resolver: resolver))
+        let identity = Identity(site: site, resolver: resolver)
+        sessions.removeValue(forKey: identity)
+        pending.removeValue(forKey: identity)
     }
 
     /// Drops all cached sessions after a configuration or runtime-pack refresh.
@@ -497,8 +523,8 @@ public actor SpiderSessionStore {
     /// Dropping the references is all this ever needed to do. ARC frees the `JSContext` when the
     /// last holder lets go, which is exactly the right moment — later than this method, on purpose.
     public func reset() async {
-        generation &+= 1
         sessions.removeAll()
+        pending.removeAll()
         #if canImport(Network)
         SpiderProxyServer.shared.forgetSites() // W-270
         #endif

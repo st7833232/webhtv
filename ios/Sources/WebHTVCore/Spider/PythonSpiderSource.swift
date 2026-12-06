@@ -55,9 +55,23 @@ public enum PythonSpiderSource {
         }
         let data: Data
         do {
-            data = try await DrpyEngine.download(url, limit: maximumScriptBytes, session: session, fresh: true)
+            try Task.checkCancellation()
+            do {
+                data = try await DrpyEngine.download(url, limit: maximumScriptBytes, session: session, fresh: true)
+            } catch let error as URLError where error.code == .cancelled {
+                // A transport cancellation without cancellation of the Swift task is transient.
+                // Retry once; a cancelled caller must never start a replacement request.
+                try Task.checkCancellation()
+                data = try await DrpyEngine.download(url, limit: maximumScriptBytes, session: session, fresh: true)
+            }
+            try Task.checkCancellation()
         } catch {
-            throw Failure.rejected(reference: site.api, reason: String(describing: error))
+            try Task.checkCancellation()
+            if error is CancellationError { throw error }
+            let reason = (error as? URLError)?.code == .cancelled
+                ? "下載已中斷，請重新整理後再試一次。"
+                : error.localizedDescription
+            throw Failure.rejected(reference: site.api, reason: reason)
         }
         guard let text = String(data: data, encoding: .utf8) else {
             throw Failure.notText(url.lastPathComponent)

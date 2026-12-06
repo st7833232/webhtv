@@ -149,6 +149,31 @@ private func withRuntime<T>(_ body: () async throws -> T) async rethrows -> T {
         }
     }
 
+    @Test func aCancelledScriptCallerPropagatesCancellation() async throws {
+        let target = try site(#"{"key":"p","name":"p","type":3,"api":"./py/small.py"}"#)
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await PythonSpiderSource.script(
+                for: target, source: .remote(URL(string: "https://py.invalid/base/config.json")!),
+                session: stubbedSession())
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+    }
+
+    @Test func concurrentCallersShareOneSession() async throws {
+        let target = try site(#"{"key":"p","name":"p","type":3,"api":"./py/small.py"}"#)
+        try await withRuntime {
+            let store = SpiderSessionStore()
+            let resolver = CSPSourceResolver(
+                source: .remote(URL(string: "https://py.invalid/base/config.json")!),
+                session: stubbedSession())
+            async let first = store.session(for: target, resolver: resolver)
+            async let second = store.session(for: target, resolver: resolver)
+            let (a, b) = try await (first, second)
+            #expect(a === b)
+        }
+    }
+
     @Test func aScriptFromTheConfigurationsOwnOriginReachesTheRuntime() async throws {
         let target = try site(#"{"key":"pipi","name":"p","type":3,"api":"./py/small.py","ext":"HOST"}"#)
         try await withRuntime {

@@ -1788,6 +1788,9 @@ private struct CMSView: View {
         let generation = listingGeneration
         let started = ContinuousClock.now
         let searched = !(search ?? "").isEmpty
+        let previousPager = pager
+        let previousCanLoadMore = canLoadMore
+        let previousSearchCursor = searchCursor
         loading = true
         error = nil
         pager = ListingPager()
@@ -1845,6 +1848,7 @@ private struct CMSView: View {
                 response = try await client.home()
             }
             guard generation == listingGeneration else { return }
+            try Task.checkCancellation()
             if let home = refreshedHome {
                 if let failure = response.failure { throw failure }
                 groups = home.categoryGroups
@@ -1881,12 +1885,17 @@ private struct CMSView: View {
             }
         } catch {
             guard generation == listingGeneration else { return }
+            if Task.isCancelled || isCancellation(error) {
+                // A disappearing view or superseded request is not a source failure.
+                pager = previousPager
+                canLoadMore = previousCanLoadMore
+                searchCursor = previousSearchCursor
+                return
+            }
             self.error = error.localizedDescription
             if refreshMetadata || refreshScript { canLoadMore = false }
-            if !isCancellation(error) {
-                recordHealth(searched ? .search(count: 0, milliseconds: elapsedMilliseconds(since: started)) : .browse,
-                             succeeded: false, site: site, source: source)
-            }
+            recordHealth(searched ? .search(count: 0, milliseconds: elapsedMilliseconds(since: started)) : .browse,
+                         succeeded: false, site: site, source: source)
         }
     }
 }

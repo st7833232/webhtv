@@ -249,11 +249,11 @@
 - 死結評估：主執行緒不同步等待 mpv。所有 `mpv_*` 呼叫都在 `mpv.engine` queue 以 async 發出；`mpv_initialize` 在主執行緒，但沒有 `force-window`，此時不建立 VO。主執行緒繁忙只會延後 VO 初始化，不會卡死。
 - 不採用：將 mpv 改畫在獨立子 layer（網路上另一個 iOS mpv 專案的做法）。背景執行緒的隱含 transaction 提交時仍會走整個視窗的 layer tree，無法排除 UIKit 版面在背景執行緒執行；從源頭不開 transaction 才能完整阻斷。
 - 驗證：
-  - L3：待 `ios16-compat-check`。
+  - L3：通過。不發佈的 `ios16-compat-check` run `47663967370`（commit `93817c3f`），`BUILD SUCCEEDED`，`MPVEngine.swift` 沒有警告。
   - L5（實機）：同第 11 節。
 - 回復：`git revert`。
 
 ## Recovery anchor
 
-- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（138）；W-378a 已發佈 0.1.138（139），實機仍閃退；W-378a2 程式完成，待 L3。
-- 下一步：L3 通過後，經使用者授權推送 `ios-poc` 並發佈，再由使用者實機驗收。
+- 狀態：c1、c2 保留；c3 已退回並發佈 0.1.137（138）；W-378a 已發佈 0.1.138（139），實機仍閃退；W-378a2 L3 通過，使用者授權「推送發佈」0.1.139（140）。
+- 下一步：使用者實機驗收（L5，標準見第 11 節）。

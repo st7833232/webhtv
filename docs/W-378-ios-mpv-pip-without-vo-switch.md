@@ -69,7 +69,64 @@
 - 第一階段：派回主執行緒會讓 VO 初始化最多多等約 100 ms；逾時退回時仍保留原本的閃退可能，但機率低很多。這段程式只能在實機驗證，本機沒有 Swift 可以編譯。
 - 第三階段：libmpv 重建、MoltenVK device-loss、HDR 色彩、溫度與耗電、長時間播放都需要實機驗收。這是本 repo 目前最大的原生變更之一。
 
+## 6. 使用者決定與第三階段詳細計畫（2026-12-06）
+
+使用者選「跳過測試直接做第三階段」，不做第一、二階段。這代表第二階段的 GPU 探針，改由第三階段第一個可在實機執行的版本來回答。
+
+### 6.1 上游盤點（Soupy-dev/MPVKit，子代理以 `git clone` 讀原始碼，並在本機 `git apply` 驗證）
+
+- Repo：`https://github.com/Soupy-dev/MPVKit`。預設分支 `eclipse-mpv-metal`，HEAD `4410f4665eb137e72fb96a09f9d1542809842c4a`。`origin/main`（`7f44364bd24eed90e72887fc846482fbf3f791a9`）沒有 PiP 功能。
+- 建置目標 mpv `v0.41.0`，與本 repo 鎖定的 `41f6a645068483470267271e1d09966ca3b9f413` 相同；以 meson `-Dapple-gpu-pip=enabled` 開啟。
+
+| Patch（`Sources/BuildScripts/patch/libmpv/`） | 行數 | 內容 | 引入 commit | 處置 |
+|---|---|---|---|---|
+| `0003-player-add-ios-sample-buffer-option.patch` | 12 | 新增 `ios-sample-buffer` meson option；0005 的 `meson.options` hunk 以它為 context | （fork 內） | 採用（前置） |
+| `0005-player-add-apple-gpu-pip` | 1258 | 新公開標頭 `include/mpv/apple_pip.h`、`video/out/apple_pip.h`、`player/client.c`、`video/out/vo.h`、`video/out/vo_gpu_next.c`、`meson.build`／`meson.options` | `29d74a1f022bd68f834e27be299763d01cd95c09` | 採用 |
+| `0006-apple-pip-async-metal-blit` | 807 | `video/out/apple_pip_metal.{h,m}`：IOSurface 匯入失敗時改用 Metal blit | `29d74a1f022bd68f834e27be299763d01cd95c09` | 採用 |
+| `0007-harden-apple-pip-readiness` | 143 | `vo_gpu_next.c` | `29d74a1f022bd68f834e27be299763d01cd95c09` | 採用 |
+| `0008-serialize-apple-pip-restore-callback` | 194 | `vo_gpu_next.c` | `29d74a1f022bd68f834e27be299763d01cd95c09` | 採用 |
+| `0009-cache-apple-pip-targets` | 428 | `vo_gpu_next.c` | `075b8eda411219ada4025541615a58ad65f6ef0a` | 採用 |
+| `0010-causal-apple-pip-inline-frame-probe` | 260 | `apple_pip.h`、`client.c`、`vo_gpu_next.c` | `075b8eda411219ada4025541615a58ad65f6ef0a` | 採用 |
+| `0011`、`0012` | — | 只有 log／telemetry | — | 不採用 |
+| fork 的 `0001` MoltenVK context（比上游多 89 行，drawable ≤1px 時延後 resize） | — | 與本 repo 自己的 0001（IOS-POC-17I resize）重疊 | — | 不採用，保留本 repo 的 0001；若實機出現 inline layer 0 尺寸問題再評估 |
+| fork 的 libplacebo patch | — | 只在 `PL_VK_DEFER_SUBMITS=1` 時生效，fork 的 Swift 設為 `"0"` | — | 不採用 |
+
+- 子代理驗證：0005–0010 加上 0003 這個 option patch，可以乾淨套用在 MPVKit 1.0.0 的 0001–0003 之上。**尚未編譯**。
+- 公開 C API（`MPV_APPLE_PIP_API_VERSION 1`）：
+  - `mpv_apple_pip_api_version`、`_get_capabilities`、`_set_callback`、`_set_mode`、`_submit_target`、`_disable_and_drain`。
+  - 模式：`INLINE_ONLY`、`DUAL_OUTPUT_WARMUP`、`OFFSCREEN_ONLY`、`DUAL_OUTPUT_RESTORE`、`INLINE_FRESH_FRAME`。
+  - 只在 `vo=gpu-next` 時有效。影像經 libplacebo `PL_HANDLE_IOSURFACE` 匯入（本 repo 的 libplacebo v7.360.1 已支援），失敗時改用 `PL_HANDLE_MTL_TEX` 加 Metal blit。另有 `mpv/apple-pip` 執行緒以 `pl_tex_poll` 等候 GPU 完成後回呼，回呼帶精確的 PTS。
+- 授權：新增的 C 檔為 LGPL 2.1+；`apple-gpu-pip` 不依賴 `-Dgpl`，與本 repo 的 LGPL libmpv 產品相容。Swift 原始碼沒有檔頭，repo 授權為 LGPL v3。本計畫**不搬它的 Swift 程式**，Swift 端自行實作。
+- MoltenVK：fork 鎖 1.4.1，另行 backport residency 修正（KhronosGroup `a17d4d53359d8c029406cbe2c50d9a0089964035`，PR #2710，merge `32dceb35e2c95b46cec501033cbc3a1ddf32d6e8`）。子代理確認這兩個 commit 都已包含在本 repo 使用的 **1.4.2**。fork 另記錄 A12 級 iPad 在 1.4.1 有 device-loss 回歸，1.4.2 的狀況未知。
+- **背景 GPU 是否可用**：fork 的程式與文件中**沒有任何實機結果**，也沒有處理 background execution 錯誤。最接近的說法是 `OFFSCREEN_ONLY` 不向 `CAMetalLayer` 要 drawable，以及「PiP … acceptance require physical devices」。與 E3 的衝突仍未解決，第三階段的第一個實機版本必須先回答這一點。
+
+### 6.2 WebHTV 實作步驟（每一步各自一個 guard session 與 commit，可單獨 revert）
+
+| 步驟 | 內容 | 路徑 | 需要的授權 |
+|---|---|---|---|
+| c1 libmpv | 把上表「採用」的 7 個 patch 放進 `third_party/mpv-ios/patches/libmpv/`（保留檔頭來源與授權註記）；`ios-libmpv-build.yml` 加上 `-Dapple-gpu-pip=enabled`；更新 `mpv-ios-lock.json` 的 patches 雜湊；CI 的「與參考產物一致」檢查，把新增的 `mpv_apple_pip_*` 符號與 `apple_pip*` 成員列為具名例外 | `third_party/mpv-ios/**`、`.github/workflows/ios-libmpv-build.yml` | 推送並在分支上跑 libmpv build workflow；**發佈新 artifact release（例如 `mpvkit-1.0.0-webhtv.3`）需另外授權** |
+| c2 App 換用新 libmpv | `mpv-ios-lock.json` 的 artifact 指向新 release；App 確認 `mpv_apple_pip_api_version() == 1` 與 capabilities；行為不變，仍用舊的 SW PiP | lock、App 連結設定 | 推送 |
+| c3 App 新 PiP 路徑 | `MPVEngine` 新增約 600–1000 行的 Swift sink：IOSurface BGRA `CVPixelBufferPool`（3 個）→ `submit_target` → 回呼 → `CMSampleBuffer`（精確 PTS）→ 既有 `AVSampleBufferDisplayLayer`。PiP 開始時 `set_mode(OFFSCREEN_ONLY)`，結束時 `DUAL_OUTPUT_RESTORE` → `INLINE_ONLY`。**不切 `vo`**。舊的 SW 切換路徑保留為「capabilities 不支援或連續失敗」時的自動退回。另記錄背景期間 GPU 失敗次數，作為第二階段探針的替代 | `ios/WebHTVApp/Sources/MPVEngine.swift` 及其測試 | 推送、發佈 |
+
+### 6.3 驗收標準（依 AGENTS.md §3 的 L1–L5）
+
+- L1 原始碼分析：已完成（本節）。
+- L3：libmpv workflow 編譯通過，符號檢查只多出具名例外；App 編譯通過。
+- L5（實機，iOS 26，iPhone）：
+  1. MPV 播放中退到背景，自動出現 PiP，畫面持續更新，聲音不中斷。
+  2. 前景與背景來回切換 20 次，**沒有黑畫面與停頓**，進度不倒退，**不閃退**。
+  3. PiP 中暫停、快轉、關閉都正常；回前景後 inline 畫面正確、尺寸正確，旋轉正常。
+  4. HDR 影片在 PiP 為 SDR（已知限制），inline 不受影響。
+  5. 播放 10 分鐘以上，溫度與耗電不明顯高於 0.1.135。
+  6. AVPlayer 的 PiP 不受影響。
+- 若 L5 第 1 項顯示背景 GPU 被系統拒絕：自動退回舊的 SW 切換路徑，閃退與停頓仍存在。屆時回報為「平台不允許」，並改評估縮短停頓的替代方案（第 4 節第三階段末段）。
+
+### 6.4 回復
+
+- c1：revert lock、patch 與 workflow；舊的 artifact `mpvkit-1.0.0-webhtv.2` 保留不動。
+- c2、c3：各自 `git revert`。c3 失敗時自動退回舊路徑，不需要發佈新版即可降級。
+
 ## Recovery anchor
 
-- 狀態：研究與方案完成（第 2–4 節），尚未修改程式。
-- 下一步：取得使用者對第一、二階段的核准後，開 W-378a guard 實作第一階段。
+- 狀態：研究完成；第三階段計畫完成（第 6 節），等待使用者核准 c1 才開始動 libmpv。第一、二階段由使用者決定略過。
+- 下一步：取得「開始實作 c1」的核准後，開 W-378c1 upstream guard，加入 patch 並在分支上跑 libmpv build workflow。

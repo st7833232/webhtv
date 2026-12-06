@@ -120,8 +120,8 @@ public enum DrpyEngine {
     /// Downloads with a hard ceiling, so an oversized or endless body is abandoned rather than
     /// buffered. `URLSession.data(from:)` would have the whole thing in memory before anyone could
     /// object, which is the failure this cap exists to prevent.
-    static func download(_ url: URL, limit: Int, session: URLSession) async throws -> Data {
-        let (stream, response) = try await session.bytes(from: url)
+    static func download(_ url: URL, limit: Int, session: URLSession, fresh: Bool = false) async throws -> Data {
+        let (stream, response) = try await session.bytes(for: fresh ? RemoteResourceRefresh.request(for: url) : URLRequest(url: url))
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw DrpyError.transport(url.lastPathComponent, http.statusCode)
         }
@@ -340,7 +340,7 @@ public enum DrpyEngine {
             throw DrpyError.unresolvable(reference)
         }
         let url = try checked(resolved, origin: origin)
-        let data = try await download(url, limit: maximumRuleBytes, session: session)
+        let data = try await download(url, limit: maximumRuleBytes, session: session, fresh: true)
         guard let text = String(data: data, encoding: .utf8) else {
             throw DrpyError.notText(url.lastPathComponent)
         }

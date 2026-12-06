@@ -434,27 +434,51 @@ struct SpiderPlayResponse: Decodable, Sendable {
 public actor SpiderSessionStore {
     public static let shared = SpiderSessionStore()
 
-    private var sessions = [String: SpiderSession]()
+    // Runtime identity is deliberately separate from Site.id (history, favourites and UI).
+    private struct Identity: Hashable {
+        let source: String
+        let siteID: String
+        let api: String
+        let jar: String
+        let type: Int
+
+        init(site: Site, resolver: CSPSourceResolver) {
+            source = resolver.source.identity
+            siteID = site.id
+            api = site.api
+            jar = site.jar
+            type = site.type
+        }
+    }
+
+    private var sessions = [Identity: SpiderSession]()
+    private var generation: UInt64 = 0
 
     public init() {}
 
     /// Async since IOS-POC-6B: a drpy site fetches and verifies its engine before it has a runtime.
     /// A `csp_*` site still builds without touching the network.
     public func session(for site: Site, resolver: CSPSourceResolver) async throws -> SpiderSession {
-        // `Site.id` is the site's key *and* its `ext`: a reloaded configuration may keep a key and
-        // change what it points at, and a session caches the `ext` it was initialised with. Keying
-        // on both means a changed site simply misses the cache, so correctness does not depend on
-        // `reset()` having run first — which, being an actor hop from the reload, is not ordered
-        // against the next lookup.
-        let identity = site.id
+        let identity = Identity(site: site, resolver: resolver)
         if let existing = sessions[identity] { return existing }
+        let startedGeneration = generation
         let session = try await resolver.session(for: site)
+        // An older in-flight download may finish after a refresh. Its original caller can
+        // finish, but it must never populate the new generation's cache.
+        guard generation == startedGeneration else { return session }
+        if let existing = sessions[identity] { return existing }
         sessions[identity] = session
         return session
     }
 
-    /// Drops every cached session. This reclaims the sessions a reloaded configuration orphaned; it
-    /// is not what makes the reload correct — the cache key already is.
+    /// Invalidate only the selected site's runtime for an explicit pull-to-refresh.
+    /// Existing holders (e.g. a player or proxy) retain their live instance.
+    public func invalidate(site: Site, resolver: CSPSourceResolver) {
+        generation &+= 1
+        sessions.removeValue(forKey: Identity(site: site, resolver: resolver))
+    }
+
+    /// Drops all cached sessions after a configuration or runtime-pack refresh.
     ///
     /// **It must not `destroy()` them, and used to (IOS-POC-10Z).** A caller that already holds a
     /// session goes on using it: `SourceClient` takes one, then calls `home()`, `category()` and the
@@ -473,6 +497,7 @@ public actor SpiderSessionStore {
     /// Dropping the references is all this ever needed to do. ARC frees the `JSContext` when the
     /// last holder lets go, which is exactly the right moment — later than this method, on purpose.
     public func reset() async {
+        generation &+= 1
         sessions.removeAll()
         #if canImport(Network)
         SpiderProxyServer.shared.forgetSites() // W-270

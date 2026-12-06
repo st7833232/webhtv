@@ -25,6 +25,25 @@ public extension URLSession {
     }()
 }
 
+/// Fresh requests for mutable configuration and script resources only. Keep the original
+/// source URL as its identity and relative-path base. Never change signed/custom queries.
+enum RemoteResourceRefresh {
+    static func request(for url: URL, nonce: String = UUID().uuidString) -> URLRequest {
+        var target = url
+        if url.host?.lowercased() == "raw.githubusercontent.com",
+           var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+           (parts.queryItems ?? []).allSatisfy({ $0.name == "v" || $0.name == "_webhtv_refresh" }) {
+            var query = (parts.queryItems ?? []).filter { $0.name != "_webhtv_refresh" }
+            query.append(URLQueryItem(name: "_webhtv_refresh", value: nonce))
+            parts.queryItems = query
+            target = parts.url ?? url
+        }
+        var request = URLRequest(url: target, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+        return request
+    }
+}
+
 public enum ConfigLoaderError: Error, Equatable, LocalizedError {
     case invalidHTTPStatus(Int)
     case noSupportedSites
@@ -115,7 +134,7 @@ public enum ConfigLoader {
     /// what it verified rather than re-encoding the decoded model. W-311: a depot list is recognised
     /// before validation, so its address is never probed for a compatibility pack beside it.
     public static func fetch(from url: URL) async throws -> Fetched {
-        let (data, response) = try await URLSession.webHTV.data(from: url)
+        let (data, response) = try await URLSession.webHTV.data(for: RemoteResourceRefresh.request(for: url))
         if let response = response as? HTTPURLResponse, !(200...299).contains(response.statusCode) {
             throw ConfigLoaderError.invalidHTTPStatus(response.statusCode)
         }

@@ -125,3 +125,20 @@ private func cbcWrapped(_ plain: String, key: String = "w228key", iv: String = "
     #expect(sites[0].id == config.sites[0].id)
     #expect(config.drivableSites(resolvedBy: CSPSourceResolver(source: .importedFile)).map(\.key) == ["abs"])
 }
+
+
+@Test func mutableRawResourcesRequestFreshBytesWithoutChangingSourceIdentity() throws {
+    let url = URL(string: "https://raw.githubusercontent.com/example/repo/main/config.json?v=3")!
+    let request = RemoteResourceRefresh.request(for: url, nonce: "test")
+    let target = try #require(request.url)
+    let parts = try #require(URLComponents(url: target, resolvingAgainstBaseURL: false))
+    #expect(parts.queryItems?.contains(URLQueryItem(name: "v", value: "3")) == true)
+    #expect(parts.queryItems?.contains(URLQueryItem(name: "_webhtv_refresh", value: "test")) == true)
+    #expect(request.value(forHTTPHeaderField: "Cache-Control") == "no-cache")
+    #expect(request.cachePolicy == .reloadIgnoringLocalCacheData)
+    #expect(ConfigSource.remote(url).identity == url.absoluteString)
+    let signed = URL(string: "https://raw.githubusercontent.com/example/repo/main/config.json?token=abc")!
+    #expect(RemoteResourceRefresh.request(for: signed, nonce: "test").url == signed)
+    let custom = URL(string: "https://example.invalid/config.json?signature=abc")!
+    #expect(RemoteResourceRefresh.request(for: custom, nonce: "test").url == custom)
+}

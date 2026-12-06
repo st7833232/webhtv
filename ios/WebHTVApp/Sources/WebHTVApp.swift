@@ -431,7 +431,7 @@ private struct ConfigView: View {
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
             switch result {
-            case .success(let url): load(url)
+            case .success(let url): Task { await load(url) }
             case .failure(let error): self.error = error.localizedDescription
             }
         }
@@ -462,7 +462,7 @@ private struct ConfigView: View {
         }
     }
 
-    private func load(_ url: URL) {
+    private func load(_ url: URL) async {
         guard url.startAccessingSecurityScopedResource() else {
             error = "無法取得所選檔案的存取權。"
             return
@@ -493,7 +493,7 @@ private struct ConfigView: View {
             // now — so whatever stops between the two, the file on disk keeps the identity it has.
             let previous = try? Data(contentsOf: configURL(for: .importedFile))
             let identity = ImportedConfigIdentities().register(data, replacing: previous)
-            try adopt(data, config: config, from: .imported(id: identity))
+            try await adopt(data, config: config, from: .imported(id: identity))
             selectedTab = 0
         } catch {
             self.error = error.localizedDescription
@@ -534,7 +534,7 @@ private struct ConfigView: View {
     private func open(remote url: URL, visited: [URL]) async throws {
         switch try await ConfigLoader.fetch(from: url) {
         case .config(let data, let config):
-            try adopt(data, config: config, from: .remote(url))
+            try await adopt(data, config: config, from: .remote(url))
         case .depot(let entries):
             guard visited.count < 3, !visited.contains(url) else { throw ConfigLoaderError.depotLoop }
             // The name typed with this address, or the group's own name on a refresh, is settled in `adopt`; the host is the fallback.
@@ -790,8 +790,10 @@ private struct ConfigView: View {
 
     /// Write, then publish. Callers validate first and hand the result in, so nothing that failed
     /// validation reaches the cached file — that is what makes a failed refresh safe.
-    private func adopt(_ data: Data, config: WebHTVConfig, from source: ConfigSource) throws {
+    private func adopt(_ data: Data, config: WebHTVConfig, from source: ConfigSource) async throws {
         try data.write(to: configURL(for: source), options: .atomic)
+        // Complete invalidation before publishing the new configuration to SwiftUI.
+        await SpiderSessionStore.shared.reset()
         let now = Date()
         UserDefaults.standard.set(source.baseURL?.absoluteString, forKey: configSourceURLKey)
         UserDefaults.standard.set(now.timeIntervalSince1970, forKey: configUpdatedAtKey)
@@ -799,10 +801,8 @@ private struct ConfigView: View {
         updatedAt = now
         show(config, from: source)
         adoptAdBlocking(from: config)
-        // Reclaim the spider sessions this configuration orphaned. Correctness does not depend on
-        // this landing first — `SpiderSessionStore` keys on the site's `ext`, so a redefined site
-        // misses the cache regardless.
-        Task { await SpiderSessionStore.shared.reset() }
+        // Even an unchanged JSON can point to a newly published script at the same URL.
+        scriptRevision &+= 1
         selectedSiteID = SiteSelection.choose(remembered: siteMemory()[source.identity], current: selectedSiteID,
                                               in: sites, pinned: SiteOrderStore().pinned(in: source.identity))
     }
@@ -1416,9 +1416,9 @@ private struct CMSView: View {
                 withAnimation { proxy.scrollTo(Self.topAnchor, anchor: .top) }
             }
             .overlay(alignment: .bottomTrailing) { topButton(proxy) }
-            .refreshable { await reloadListing() }
+            .refreshable { await reloadListing(refreshScript: true) }
         }
-        .onChangeCompat(of: scriptRevision) { Task { await reloadListing() } }
+        .onChangeCompat(of: scriptRevision) { Task { await reloadListing(reloadMetadata: true) } }
         .appWallpaper()
         .toolbar(folder == nil ? .hidden : .visible, for: .navigationBar)
         .navigationTitle(folder.map { zhTW($0.name) } ?? "")
@@ -1438,9 +1438,21 @@ private struct CMSView: View {
         }
     }
 
-    private func reloadListing() async {
+    private func reloadListing(refreshScript: Bool = false, reloadMetadata: Bool = false) async {
+        let isRemoteScript = site.isPythonSpider || site.isDrpySpider
+        if refreshScript && isRemoteScript {
+            await SpiderSessionStore.shared.invalidate(site: site, resolver: CSPSourceResolver(source: source))
+        }
+        // A changed script may define entirely different categories/filters. Re-read home
+        // metadata rather than sending a category from the previous version to it.
+        if folder == nil && isRemoteScript && (reloadMetadata || refreshScript) {
+            selectedCategory = nil
+            chosenFilters.removeAll()
+            filterRows.removeAll()
+            groups.removeAll()
+        }
         if searching, !query.isEmpty { await load(search: query) }
-        else { await load(category: selectedCategory) }
+        else { await load(category: selectedCategory ?? folder?.id) }
     }
 
     private func submitSearch() {

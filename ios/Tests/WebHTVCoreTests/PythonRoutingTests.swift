@@ -121,6 +121,34 @@ private func withRuntime<T>(_ body: () async throws -> T) async rethrows -> T {
         #expect(script.utf8.count == PythonSpiderSource.maximumScriptBytes)
     }
 
+    @Test func scriptRuntimeCacheSeparatesPathAndConfigurationWithoutChangingSiteIdentity() async throws {
+        let first = try site(#"{"key":"same","name":"p","type":3,"api":"./py/small.py"}"#)
+        let second = try site(#"{"key":"same","name":"p","type":3,"api":"./py/other.py"}"#)
+        #expect(first.id == second.id)
+        try await withRuntime {
+            let store = SpiderSessionStore()
+            let a = CSPSourceResolver(source: .remote(URL(string: "https://py.invalid/a/config.json")!),
+                                      session: stubbedSession())
+            let b = CSPSourceResolver(source: .remote(URL(string: "https://py.invalid/b/config.json")!),
+                                      session: stubbedSession())
+            let s1 = try await store.session(for: first, resolver: a)
+            let reused = try await store.session(for: first, resolver: a)
+            #expect(s1 === reused)
+            let renamed = try await store.session(for: second, resolver: a)
+            #expect(s1 !== renamed)
+            let otherSource = try await store.session(for: first, resolver: b)
+            #expect(s1 !== otherSource)
+            await store.invalidate(site: first, resolver: a)
+            let refreshed = try await store.session(for: first, resolver: a)
+            #expect(s1 !== refreshed)
+            let unaffected = try await store.session(for: first, resolver: b)
+            #expect(otherSource === unaffected)
+            await store.reset()
+            let reset = try await store.session(for: first, resolver: b)
+            #expect(otherSource !== reset)
+        }
+    }
+
     @Test func aScriptFromTheConfigurationsOwnOriginReachesTheRuntime() async throws {
         let target = try site(#"{"key":"pipi","name":"p","type":3,"api":"./py/small.py","ext":"HOST"}"#)
         try await withRuntime {

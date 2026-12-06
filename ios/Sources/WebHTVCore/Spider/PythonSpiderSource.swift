@@ -55,7 +55,7 @@ public enum PythonSpiderSource {
         }
         let data: Data
         do {
-            data = try await DrpyEngine.download(url, limit: maximumScriptBytes, session: session)
+            data = try await DrpyEngine.download(url, limit: maximumScriptBytes, session: session, fresh: true)
         } catch {
             throw Failure.rejected(reference: site.api, reason: String(describing: error))
         }

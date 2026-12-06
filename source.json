@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.138",
+          "date": "2026-12-06",
+          "localizedDescription": "播放器（MPV）：\n- 修正用 MPV 播放時退到背景開啟子母畫面會閃退的問題。\n- 前景與背景切換時的短暫停頓仍存在（iOS 不允許背景使用 GPU，切換時需要重建影像輸出）。",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.138-b139/WebHTV-0.1.138-139.ipa",
+          "size": 36971336,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.137",
           "date": "2026-12-06",
           "localizedDescription": "播放器（MPV）：\n- 子母畫面改回 0.1.135 的做法。0.1.136 的新做法在 App 進入背景約 1 秒後，iOS 就不再執行畫面繪製，造成子母畫面在舊畫面與黑畫面之間跳動、影片不前進，回到 App 後畫面可能黑一下或卡住（聲音照常）。本版修正這些問題。\n- 開啟子母畫面時偶發的閃退，以及前景與背景切換時的短暫停頓仍待後續版本處理。",

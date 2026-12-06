@@ -206,10 +206,10 @@
 
 ### 9.5 驗證
 
-- L3：本環境沒有 Swift。以不發佈的 `ios16-compat-check.yml` 在開發分支編譯，結果記於下方。
+- L3：通過。本環境沒有 Swift，以不發佈的 `ios16-compat-check.yml` 在開發分支編譯：run `47655271230`，commit `b60dbb62`，Xcode 26.6，Release／iphoneos，`BUILD SUCCEEDED`。`MPVEngine.swift` 沒有警告，12 個既有警告都在 `WebHTVApp.swift` 與 `PythonBoot.swift`。
 - L5：需實機依 §6.3 驗收。
 
 ## Recovery anchor
 
-- 狀態：c1、c2 完成；c3 程式完成，待 L3 編譯結果與 L5 實機驗證。
+- 狀態：c1、c2 完成；c3 程式完成，L3 編譯通過（run `47655271230`），待 L5 實機驗證。c3 只在開發分支，尚未推 `ios-poc`。
 - 下一步：L3 通過後，經使用者授權才推 `ios-poc` 並發佈 App；實機依 §6.3 驗收，並回傳 `[pip]` 記錄。

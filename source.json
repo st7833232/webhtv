@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.132",
+          "date": "2026-12-06",
+          "localizedDescription": "設定與爬蟲：\n- 首頁站台下拉重新整理腳本時，保留目前選擇的分類與篩選；新版腳本已不提供的分類或篩選才會改回預設。\n- 重新整理期間保留原本的列表，新資料載入完成才替換；重新整理失敗時顯示錯誤提示，原本的內容不會消失。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.132-b133/WebHTV-0.1.132-133.ipa",
+          "size": 36901366,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.131",
           "date": "2026-12-06",
           "localizedDescription": "設定與爬蟲：\n- 重新整理設定時，設定檔與遠端 Python／drpy 爬蟲腳本會略過快取重新下載，剛更新的腳本可立即生效。\n- 首頁站台下拉重新整理時，Python／drpy 站台會重新載入該站腳本，並重新讀取分類與篩選。\n- 修正重新整理後偶爾仍沿用舊版腳本的問題。\n",

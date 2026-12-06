@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.135",
+          "date": "2026-12-06",
+          "localizedDescription": "設定與爬蟲：\n- 使用 Python 站台時，最多每 60 秒檢查一次遠端腳本是否更新，以 SHA-256 比對下載內容；內容沒變不會重新載入，自動檢查失敗時保留目前可用的版本。\n- 回到 App 時，若首頁正在瀏覽 Python 站台會檢查一次，有新版就自動重新載入。\n- 設定新增「PY 版本與快取」：顯示各 Python 站台的執行版本 SHA-256、最後下載、載入與檢查時間及錯誤，並可「強制更新所有已載入 PY」。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.135-b136/WebHTV-0.1.135-136.ipa",
+          "size": 36951019,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.134",
           "date": "2026-12-06",
           "localizedDescription": "片庫：\n- 切換設定來源後，片庫會回到首頁並以新來源重新載入收藏、觀看記錄與追更，不再停留在上次的頁面或狀態。\n",

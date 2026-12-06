@@ -57,8 +57,8 @@ final class MPVEngine: PlaybackEngine {
         }
         // MPVKit's demo: a Metal layer that goes to the background comes back black unless the
         // video track is released and taken again.
-        // Not while Picture in Picture has the video: that window is fed on the CPU (17H), and
-        // releasing the track would freeze it.
+        // Not while Picture in Picture has the video: that window is fed from the track (17H,
+        // W-378c3), and releasing it would freeze the window.
         observers.append(NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self, core] _ in
@@ -228,6 +228,12 @@ final class MPVEngine: PlaybackEngine {
             guard (try? await Task.sleep(for: Self.metalRevealTimeout)) != nil else { return }
             self?.revealMetal()
         }
+    }
+
+    /// W-378c3: the inline output drew again after the window, in place — no rebuild, so no
+    /// `playbackRestarted` to reveal Metal on.
+    func inlineFrameRestored() {
+        if awaitingMetalFrame { revealMetal() }
     }
 
     /// Faded in over a few frames: the picture underneath is the software output's last frame,
@@ -477,6 +483,14 @@ final class MPVPlayerCore: @unchecked Sendable {
     private var state = Snapshot()
     /// The software output while Picture in Picture has the video (17H). `queue` only.
     private var software: MPVSoftwareRenderer?
+    /// W-378c3: the renderer the inline output's PiP frames go to (`mpv/apple_pip.h`), held until
+    /// `mpv_apple_pip_disable_and_drain` — the callback's context is unretained. `queue` only, as
+    /// are the two below.
+    private var gpu: MPVSoftwareRenderer?
+    /// Nonzero once used; one per window, so mpv drops work queued for an earlier one.
+    private var gpuGeneration: UInt64 = 0
+    /// Targets go back to mpv as frames come out, until the inline output takes over again.
+    private var gpuFeeding = false
     /// IOS-POC-45: the playback session's downloaded subtitles, added to every file this core
     /// loads — a `sub-add` belongs to the file, and `loadfile … replace` drops it — and the one to
     /// show. `queue` only.
@@ -795,6 +809,125 @@ final class MPVPlayerCore: @unchecked Sendable {
         }
     }
 
+    /// W-378c3 — Picture in Picture is starting: the window's frames come from the inline `gpu-next`
+    /// output itself, drawn into IOSurfaces (`mpv/apple_pip.h`), so `vo` stays as it is. No output
+    /// rebuild means no exact seek (the stall at each switch) and no VO thread exiting with
+    /// MoltenVK's layer writes uncommitted (the crash as PiP opened). Inline drawing goes on until
+    /// the window's first frame (`DUAL_OUTPUT_WARMUP`); where this build or output cannot do it,
+    /// the software output as before.
+    func startGPUOutput(_ renderer: MPVSoftwareRenderer,
+                        events: @escaping @Sendable (MPVSoftwareRenderer.GPUEvent) -> Void) {
+        queue.async { [self] in
+            guard let mpv, software == nil else { return }
+            // The last window's inline restore may still be unreported (back and forth quickly):
+            // that window is over either way.
+            drainGPUOutput()
+            guard let targets = gpuTargetCount(mpv) else { return startSoftwareOutput(renderer) }
+            gpuGeneration &+= 1
+            let generation = gpuGeneration
+            renderer.beginGPU(generation: generation, submit: { [weak self] in self?.feedGPUTarget() }) { [weak self] event in
+                // The inline output is back: this window's callback can go — not a later window's.
+                if case .inlineRestored = event { self?.endGPUOutput(of: generation) }
+                events(event)
+            }
+            let ok = Int32(MPV_APPLE_PIP_OK.rawValue)
+            let registered = mpv_apple_pip_set_callback(mpv, gpuFrameCompleted, Unmanaged.passUnretained(renderer).toOpaque())
+            let mode = registered == ok
+                ? mpv_apple_pip_set_mode(mpv, UInt32(MPV_APPLE_PIP_MODE_DUAL_OUTPUT_WARMUP.rawValue), gpuGeneration) : registered
+            guard mode == ok else {
+                mpv_apple_pip_disable_and_drain(mpv)
+                _ = renderer.endGPU()
+                Task { @MainActor in PlaybackSession.log.notice("[pip] mpv gpu output refused (\(mode)) — software output") }
+                return startSoftwareOutput(renderer)
+            }
+            gpu = renderer
+            gpuFeeding = true
+            for _ in 0..<targets { submitGPUTarget(mpv, renderer) }
+            Task { @MainActor in PlaybackSession.log.notice("[pip] mpv gpu output, \(targets) targets") }
+        }
+    }
+
+    /// The window has its first frame: the inline output stops drawing, since a background app gets
+    /// no drawable and no GPU time for it. On the software path, nothing.
+    func showGPUOutputOffscreen() {
+        queue.async { [self] in
+            guard let mpv, gpu != nil else { return }
+            mpv_apple_pip_set_mode(mpv, UInt32(MPV_APPLE_PIP_MODE_OFFSCREEN_ONLY.rawValue), gpuGeneration)
+        }
+    }
+
+    /// Picture in Picture ended on the GPU path. In the foreground the inline output draws again in
+    /// place and the renderer reports it (`inlineRestored`), which ends the GPU path; the deadline
+    /// only bounds how long the callback stays. In the background the track is released,
+    /// as on the software path, and the foreground observer takes it again. On the software path,
+    /// nothing.
+    func stopGPUOutput(keepVideo: Bool) {
+        queue.async { [self] in
+            guard let mpv, gpu != nil else { return }
+            gpuFeeding = false
+            guard keepVideo else {
+                mpv_set_property_string(mpv, "vid", "no")
+                return drainGPUOutput()
+            }
+            mpv_apple_pip_set_mode(mpv, UInt32(MPV_APPLE_PIP_MODE_INLINE_ONLY.rawValue), gpuGeneration)
+            let generation = gpuGeneration
+            queue.asyncAfter(deadline: .now() + 2) { [self] in endGPUOutput(of: generation) }
+        }
+    }
+
+    /// Leaves the GPU path for good: no callback comes once this has run, so the renderer may go.
+    func endGPUOutput() { queue.async { [self] in drainGPUOutput() } }
+
+    private func endGPUOutput(of generation: UInt64) {
+        queue.async { [self] in if gpuGeneration == generation { drainGPUOutput() } }
+    }
+
+    /// How many targets to keep with mpv, or nil (logged) where the window cannot be fed this way:
+    /// an older libmpv, an output other than `gpu-next`, no video output, no BGRA.
+    private func gpuTargetCount(_ mpv: OpaquePointer) -> Int? {
+        var capabilities = mpv_apple_pip_capabilities()
+        capabilities.struct_size = UInt32(MemoryLayout<mpv_apple_pip_capabilities>.size)
+        let status = mpv_apple_pip_api_version() == MPV_APPLE_PIP_API_VERSION
+            ? mpv_apple_pip_get_capabilities(mpv, &capabilities) : Int32(MPV_APPLE_PIP_UNSUPPORTED.rawValue)
+        let flags = capabilities.flags
+        let required = UInt64(MPV_APPLE_PIP_CAP_OFFSCREEN_WITHOUT_DRAWABLE.rawValue)
+            | UInt64(MPV_APPLE_PIP_CAP_INLINE_RESTORE_NOTIFICATION.rawValue)
+        let copies = UInt64(MPV_APPLE_PIP_CAP_DIRECT_IOSURFACE.rawValue) | UInt64(MPV_APPLE_PIP_CAP_ASYNC_METAL_BLIT.rawValue)
+        if status == Int32(MPV_APPLE_PIP_OK.rawValue), flags & required == required, flags & copies != 0,
+           capabilities.pixel_format == MPV_APPLE_PIP_PIXEL_FORMAT_BGRA {
+            return min(3, max(1, Int(capabilities.max_queued_targets)))
+        }
+        let diagnostic = withUnsafeBytes(of: capabilities.diagnostic) {
+            String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self)
+        }
+        Task { @MainActor in
+            PlaybackSession.log.notice("[pip] mpv gpu output unavailable (\(status), flags \(flags)) \(diagnostic, privacy: .public)")
+        }
+        return nil
+    }
+
+    private func feedGPUTarget() {
+        queue.async { [self] in
+            guard let mpv, let gpu, gpuFeeding else { return }
+            submitGPUTarget(mpv, gpu)
+        }
+    }
+
+    private func submitGPUTarget(_ mpv: OpaquePointer, _ renderer: MPVSoftwareRenderer) {
+        guard var target = renderer.makeGPUTarget(generation: gpuGeneration) else { return }
+        let status = mpv_apple_pip_submit_target(mpv, &target)
+        if status != Int32(MPV_APPLE_PIP_OK.rawValue) { renderer.dropGPUTarget(token: target.token, status: status) }
+    }
+
+    private func drainGPUOutput() {
+        guard let mpv, let renderer = gpu else { return }
+        gpu = nil
+        gpuFeeding = false
+        mpv_apple_pip_disable_and_drain(mpv)
+        let (frames, failed) = renderer.endGPU()
+        Task { @MainActor in PlaybackSession.log.notice("[pip] mpv gpu output ended: \(frames) frames, \(failed) failed") }
+    }
+
     /// Releases the handle off the main thread: `mpv_terminate_destroy` can block while the
     /// playloop winds down. The wakeup callback is removed first, under the same lock libmpv
     /// holds while calling it, so none is in flight afterwards.
@@ -806,6 +939,8 @@ final class MPVPlayerCore: @unchecked Sendable {
             // The render API requires its context freed before the core is destroyed.
             software?.detach()
             software = nil
+            // W-378c3: no PiP callback may reach a renderer after the handle.
+            drainGPUOutput()
             mpv = nil
             mpv_set_wakeup_callback(handle, nil, nil)
             mpv_terminate_destroy(handle)
@@ -1252,6 +1387,113 @@ final class MPVSoftwareRenderer: @unchecked Sendable {
         }
     }
 
+    // MARK: W-378c3 — frames from the inline GPU output (`mpv/apple_pip.h`)
+
+    enum GPUEvent: Sendable {
+        /// The inline output has drawn again after the window: the Metal view can show.
+        case inlineRestored
+        /// Frames keep failing — the system refusing a background app's GPU work, for one: the
+        /// window needs the software output instead.
+        case failing
+    }
+
+    /// Frames in a row that did not come out before the window gives up on the GPU path: about a
+    /// quarter of a second of 30 fps video. ponytail: a guess until the `[pip]` counts from devices.
+    private static let gpuFailureLimit = 8
+    private var gpuGeneration: UInt64 = 0                 // `queue` only, as are the five below
+    /// The buffers mpv is drawing into, by token. Each stays here until its callback (`apple_pip.h`);
+    /// a new one comes from the pool for every frame, so one the layer still shows is never drawn on.
+    private var gpuTargets = [UInt64: CVPixelBuffer]()
+    private var gpuToken: UInt64 = 0
+    private var gpuFailures = 0
+    private var gpuCounts = (frames: 0, failed: 0)
+    private var gpuLink: (submit: @Sendable () -> Void, events: @Sendable (GPUEvent) -> Void)?
+
+    /// On the core's queue, before the callback is registered.
+    func beginGPU(generation: UInt64, submit: @escaping @Sendable () -> Void,
+                  events: @escaping @Sendable (GPUEvent) -> Void) {
+        queue.sync {
+            gpuGeneration = generation
+            gpuTargets = [:]
+            gpuFailures = 0
+            gpuCounts = (0, 0)
+            gpuLink = (submit, events)
+        }
+    }
+
+    /// On the core's queue, after `mpv_apple_pip_disable_and_drain`: mpv holds no buffer any more.
+    func endGPU() -> (frames: Int, failed: Int) {
+        queue.sync {
+            gpuLink = nil
+            gpuTargets = [:]
+            return gpuCounts
+        }
+    }
+
+    /// A buffer of the window's size for mpv to draw the next frame into. On the core's queue.
+    func makeGPUTarget(generation: UInt64) -> mpv_apple_pip_target? {
+        queue.sync {
+            guard generation == gpuGeneration, gpuLink != nil else { return nil }
+            let (width, height) = targetSize(maximum: Self.maximumWidth)
+            guard let buffer = pixelBuffer(width: width, height: height),
+                  let surface = CVPixelBufferGetIOSurface(buffer) else { return nil }
+            gpuToken &+= 1
+            gpuTargets[gpuToken] = buffer
+            return mpv_apple_pip_target(struct_size: UInt32(MemoryLayout<mpv_apple_pip_target>.size),
+                                        width: UInt32(width), height: UInt32(height),
+                                        pixel_format: MPV_APPLE_PIP_PIXEL_FORMAT_BGRA,
+                                        io_surface: surface.toOpaque(), token: gpuToken, generation: generation)
+        }
+    }
+
+    /// mpv refused the target: no callback will come for it.
+    func dropGPUTarget(token: UInt64, status: Int32) {
+        queue.async { [self] in
+            guard gpuTargets.removeValue(forKey: token) != nil else { return }
+            Task { @MainActor in PlaybackSession.log.notice("[pip] mpv gpu target refused (\(status))") }
+            failed()
+        }
+    }
+
+    /// From `gpuFrameCompleted`, on mpv's completion worker: everything moves to `queue` at once.
+    fileprivate func gpuFrameDone(token: UInt64, generation: UInt64, status: UInt32) {
+        queue.async { [self] in
+            guard generation == gpuGeneration, let link = gpuLink else { return }
+            // Targetless: the inline output has its picture again (`INLINE_ONLY`).
+            guard token != 0 else { return link.events(.inlineRestored) }
+            guard let buffer = gpuTargets.removeValue(forKey: token) else { return }
+            switch status {
+            case UInt32(MPV_APPLE_PIP_FRAME_READY.rawValue):
+                gpuFailures = 0
+                gpuCounts.frames += 1
+                show(buffer)
+                lock.lock()
+                let shown = frameShown
+                frameShown = nil
+                lock.unlock()
+                shown?()
+            case UInt32(MPV_APPLE_PIP_FRAME_CANCELED.rawValue):
+                return   // a mode change or the drain took it back: nothing to replace
+            default:
+                if gpuCounts.failed == 0 {
+                    Task { @MainActor in PlaybackSession.log.notice("[pip] mpv gpu frame failed (status \(status))") }
+                }
+                failed()
+                guard gpuLink != nil else { return }
+            }
+            link.submit()
+        }
+    }
+
+    /// `queue` only. Past the limit the link goes, so nothing more is submitted or reported.
+    private func failed() {
+        gpuCounts.failed += 1
+        gpuFailures += 1
+        guard gpuFailures >= Self.gpuFailureLimit, let link = gpuLink else { return }
+        gpuLink = nil
+        link.events(.failing)
+    }
+
     fileprivate func frameDue() { queue.async { [self] in render() } }
 
     private func render() {
@@ -1324,6 +1566,8 @@ final class MPVSoftwareRenderer: @unchecked Sendable {
                 // `render.h`: a 64-byte aligned stride keeps mpv on its SIMD path.
                 kCVPixelBufferBytesPerRowAlignmentKey: 64,
                 kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
+                // W-378c3: mpv's GPU output imports these IOSurfaces as Metal textures.
+                kCVPixelBufferMetalCompatibilityKey: true,
             ]
             var created: CVPixelBufferPool?
             CVPixelBufferPoolCreate(nil, nil, attributes as CFDictionary, &created)
@@ -1380,15 +1624,23 @@ private func softwareFrameDue(_ ctx: UnsafeMutableRawPointer?) {
     Unmanaged<MPVSoftwareRenderer>.fromOpaque(ctx).takeUnretainedValue().frameDue()
 }
 
+/// W-378c3: the same, for the GPU path's completions. The frame is valid only during the call, so
+/// it is copied; the core keeps the renderer alive until the drain, after which none comes.
+private func gpuFrameCompleted(_ ctx: UnsafeMutableRawPointer?, _ frame: UnsafePointer<mpv_apple_pip_frame>?) {
+    guard let ctx, let frame else { return }
+    Unmanaged<MPVSoftwareRenderer>.fromOpaque(ctx).takeUnretainedValue()
+        .gpuFrameDone(token: frame.pointee.token, generation: frame.pointee.generation, status: frame.pointee.status)
+}
+
 /// IOS-POC-17H — Picture in Picture for MPV, behaving as AVPlayer's does (`PlayerSurface`): no
 /// button of its own, it starts when the viewer leaves the app during playback, and coming back
 /// to the app ends it. Inline the video stays on Metal; only while the window is open does it
-/// move to `MPVSoftwareRenderer`.
+/// move to `MPVSoftwareRenderer`'s layer.
 ///
-/// ponytail: moving between the two outputs rebuilds mpv's video output at both ends of a PiP
-/// session, each an exact seek to the current position — a short stall going in and coming back.
-/// A render path that could draw inline and in the background alike would remove it; libmpv on
-/// iOS has none today.
+/// W-378c3: the window's frames come from the inline `gpu-next` output itself (`mpv/apple_pip.h`),
+/// so `vo` never changes. Where that path is missing or fails, the software output as before:
+/// switching `vo` rebuilds mpv's video output at both ends of a PiP session, each an exact seek to
+/// the current position — a short stall going in and coming back.
 @MainActor
 final class MPVPictureInPicture: NSObject, @preconcurrency AVPictureInPictureControllerDelegate,
                                  @preconcurrency AVPictureInPictureSampleBufferPlaybackDelegate {
@@ -1412,6 +1664,14 @@ final class MPVPictureInPicture: NSObject, @preconcurrency AVPictureInPictureCon
     /// ponytail: a fixed guess at iOS's ordering (the device recording could not show it); the
     /// `[pip]` log lines give the real gap, which is what to set this from.
     private static let foregroundStopDelay: Duration = .milliseconds(300)
+    /// W-378c3: windows are fed from the inline GPU output until that fails once; then, for this
+    /// engine, the software output as before — a system refusing a background app's GPU work
+    /// would fail every window alike.
+    private var gpuOutputRefused = false
+    private var firstFrameShown = false
+    private var gpuFirstFrameDeadline: Task<Void, Never>?
+    /// ponytail: a guess at a cold first GPU frame; the `[pip]` lines on devices show the real time.
+    private static let gpuFirstFrameTimeout: Duration = .milliseconds(1500)
 
     init(engine: MPVEngine, core: MPVPlayerCore, layer: AVSampleBufferDisplayLayer) {
         self.engine = engine
@@ -1463,6 +1723,7 @@ final class MPVPictureInPicture: NSObject, @preconcurrency AVPictureInPictureCon
     func invalidate() {
         tick?.cancel()
         foregroundStop?.cancel()
+        gpuFirstFrameDeadline?.cancel()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         possible = nil
@@ -1553,26 +1814,62 @@ final class MPVPictureInPicture: NSObject, @preconcurrency AVPictureInPictureCon
         // IOS-POC-36.2: through the session, so the pause is the viewer's and is judged for a
         // reload on return — it comes after the window reported closed (`setActive` above).
         if inBackground, pausingInBackground { PlaybackSession.shared.control("pause") }
+        gpuFirstFrameDeadline?.cancel()
         renderer.onNextFrame(nil)
+        // Only the path in use acts.
         core.stopSoftwareOutput(keepVideo: !inBackground)
+        core.stopGPUOutput(keepVideo: !inBackground)
         engine?.revealMetalAfterPictureInPicture()
+    }
+
+    private func gpuEvent(_ event: MPVSoftwareRenderer.GPUEvent) {
+        switch event {
+        case .inlineRestored:
+            engine?.inlineFrameRestored()
+        case .failing:
+            guard isActive else { return }
+            fallBackToSoftwareOutput("frames failing")
+        }
+    }
+
+    private func fallBackToSoftwareOutput(_ reason: String) {
+        PlaybackSession.log.notice("[pip] mpv gpu output \(reason, privacy: .public) — software output from now on")
+        gpuOutputRefused = true
+        core.endGPUOutput()
+        core.startSoftwareOutput(renderer)
     }
 
     // MARK: AVPictureInPictureControllerDelegate
 
     func pictureInPictureControllerWillStartPictureInPicture(_ pictureInPictureController: AVPictureInPictureController) {
-        PlaybackSession.log.notice("[pip] mpv will start — video moves to the software output")
+        PlaybackSession.log.notice("[pip] mpv will start (gpu output \(self.gpuOutputRefused ? "refused" : "first", privacy: .public))")
         foregroundRestore.pictureInPictureWillStart()
         setActive(true)
-        // Metal keeps its picture up until the layer under it has the first software frame: hidden
+        firstFrameShown = false
+        // Metal keeps its picture up until the layer under it has the window's first frame: hidden
         // any sooner, the layer's black placeholder showed for a frame (IOS-POC-17H-3).
         renderer.onNextFrame { [weak self] in
             Task { @MainActor in
                 guard let self, self.isActive else { return }
+                self.firstFrameShown = true
                 self.engine?.coverMetalForPictureInPicture()
+                self.core.showGPUOutputOffscreen()
             }
         }
-        core.startSoftwareOutput(renderer)
+        if gpuOutputRefused {
+            core.startSoftwareOutput(renderer)
+        } else {
+            core.startGPUOutput(renderer) { [weak self] event in
+                Task { @MainActor in self?.gpuEvent(event) }
+            }
+            // A GPU path that never delivers (no callback at all) would leave the window on its still.
+            gpuFirstFrameDeadline?.cancel()
+            gpuFirstFrameDeadline = Task { @MainActor [weak self] in
+                guard (try? await Task.sleep(for: Self.gpuFirstFrameTimeout)) != nil, let self,
+                      self.isActive, !self.firstFrameShown else { return }
+                self.fallBackToSoftwareOutput("gave no frame in time")
+            }
+        }
         // The window does not read the time range on its own when it opens (VLC,
         // `VLCPictureInPictureController.m`).
         pictureInPictureController.invalidatePlaybackState()

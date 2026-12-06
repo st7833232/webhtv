@@ -167,7 +167,49 @@
 - 驗證：L3 為 libmpv 本身的 CI（run `47653633740`）。App 使用新 libmpv 的編譯，要等下一次 App 建置才會驗證。
 - 回復：把 Package.swift 與 lock 的 artifact 改回 webhtv.2（url `…/mpvkit-1.0.0-webhtv.2/…`，checksum `0125a94291320b6ee0c7d5730809c3871db7edc372dc8eb409979e63e28be1e8`）。webhtv.2 的 release 保留不動。
 
+## 9. c3 實作紀錄（2026-12-06，使用者「繼續」）
+
+### 9.1 流程（`ios/WebHTVApp/Sources/MPVEngine.swift`）
+
+1. 開啟 PiP（`willStart`）：
+   - 核對 `mpv_apple_pip_api_version() == 1`，以及 capabilities 含 `OFFSCREEN_WITHOUT_DRAWABLE`、`INLINE_RESTORE_NOTIFICATION`、`DIRECT_IOSURFACE` 或 `ASYNC_METAL_BLIT` 其一、像素格式 BGRA。
+   - 註冊回呼，generation 加 1，`set_mode(DUAL_OUTPUT_WARMUP)`，再送出 `min(3, max_queued_targets)` 個 IOSurface target。
+   - 每個 target 都是 pool 新取的 BGRA IOSurface（加上 `kCVPixelBufferMetalCompatibilityKey`）。回呼前一直由 App 持有。
+2. 回呼（mpv 的 completion worker）：只複製 token、generation、status，轉到 renderer 自己的 queue。
+   - READY：沿用既有的 `show()` 送進 `AVSampleBufferDisplayLayer`，再補送一個 target。
+   - CANCELED：不補。
+   - 其他狀態：記為失敗並補送。
+3. 第一張畫面出現：蓋住 Metal（沿用 17H-3），再 `set_mode(OFFSCREEN_ONLY)`，讓 inline 不再要 drawable。
+4. 關閉 PiP：
+   - 前景：`set_mode(INLINE_ONLY)`。mpv 強制重畫 inline，並送一個 token 0 的 READY，收到後顯示 Metal，再 `disable_and_drain`。最多等 2 秒；顯示 Metal 另有原本「回到 active 後 1 秒」的保底。
+   - 背景（從外部關掉視窗）：`vid=no` 後立即 drain，與舊路徑相同，由回前景的 observer 取回軌道。
+5. 不切 `vo`。回前景時的 `vid=auto` 不會重建輸出：mpv `update_track_switch` 選到同一軌，`mp_switch_track_n` 在 `track == current` 時直接返回（`player/loadfile.c`，v0.41.0）。
+
+### 9.2 退回舊的 SW 路徑（同一個 engine 內不再嘗試 GPU）
+
+- API 或 capabilities 不符，或 `set_callback`／`set_mode` 失敗。
+- 1.5 秒內沒有第一張畫面。
+- 連續 8 個 target 沒有成功（READY 會歸零重算）。這涵蓋系統拒絕背景 GPU 工作的情況（E3）。
+
+### 9.3 記錄（第二階段探針的替代）
+
+- `[pip] mpv will start (gpu output first|refused)`
+- `[pip] mpv gpu output, N targets` 或 `… unavailable (status, flags) diagnostic`
+- `[pip] mpv gpu frame failed (status N)`，每段只記第一次。
+- `[pip] mpv gpu output ended: N frames, M failed`
+- `[pip] mpv gpu output … — software output from now on`
+
+### 9.4 生命週期
+
+- 回呼的 context 是 renderer（unretained）。core 在 `disable_and_drain` 回傳前一直強持有它。`shutdown()` 在 `mpv_terminate_destroy` 之前也會 drain。
+- 快速來回切換時，新的視窗開啟前先 drain 上一個視窗殘留的 GPU 狀態。inline 恢復的通知只結束自己那個 generation。
+
+### 9.5 驗證
+
+- L3：本環境沒有 Swift。以不發佈的 `ios16-compat-check.yml` 在開發分支編譯，結果記於下方。
+- L5：需實機依 §6.3 驗收。
+
 ## Recovery anchor
 
-- 狀態：c1、c2 完成。App 已連結 libmpv `mpvkit-1.0.0-webhtv.3`（含 Apple PiP sink），行為未變。
-- 下一步（c3）：在 `MPVEngine.swift` 實作 IOSurface sink 的 PiP 路徑，取代切換 `vo`，並保留舊路徑作為退回；需要 App 編譯與實機驗證。
+- 狀態：c1、c2 完成；c3 程式完成，待 L3 編譯結果與 L5 實機驗證。
+- 下一步：L3 通過後，經使用者授權才推 `ios-poc` 並發佈 App；實機依 §6.3 驗收，並回傳 `[pip]` 記錄。

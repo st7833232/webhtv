@@ -217,6 +217,10 @@ private struct ConfigView: View {
                 LibraryView(sites: sites, source: source, waiting: waitingSites, spiderToolBusy: spiderToolBusy,
                             onDownloadSpiderTool: checkSpiderTool)
             }
+            // W-377: another configuration source is another library. The tab starts again from its root
+            // — a detail page of the old source is not left open — and favourites, history and follows
+            // load for the new source, which no page's own reload covered.
+            .id(source.identity)
             .environment(\.tabReturnActions, libraryNavigation)
         case 4:
             NavigationStack {

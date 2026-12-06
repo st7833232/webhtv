@@ -1394,6 +1394,13 @@ private struct CMSView: View {
                             }
                         }
                     }
+                    if let error, !items.isEmpty {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 20)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                     if !searching, let featured = items.first {
                         featuredCard(featured)
                     }
@@ -1440,19 +1447,16 @@ private struct CMSView: View {
 
     private func reloadListing(refreshScript: Bool = false, reloadMetadata: Bool = false) async {
         let isRemoteScript = site.isPythonSpider || site.isDrpySpider
-        if refreshScript && isRemoteScript {
-            await SpiderSessionStore.shared.invalidate(site: site, resolver: CSPSourceResolver(source: source))
+        let invalidate = refreshScript && isRemoteScript
+        let refreshHome = folder == nil && isRemoteScript && (reloadMetadata || refreshScript)
+        // Keep visible navigation until a fresh home response and the desired listing succeed.
+        // A search/category response alone cannot replace the home taxonomy.
+        if searching, !query.isEmpty {
+            await load(search: query, refreshScript: invalidate, refreshMetadata: refreshHome)
+        } else {
+            await load(category: selectedCategory ?? folder?.id,
+                       refreshScript: invalidate, refreshMetadata: refreshHome)
         }
-        // A changed script may define entirely different categories/filters. Re-read home
-        // metadata rather than sending a category from the previous version to it.
-        if folder == nil && isRemoteScript && (reloadMetadata || refreshScript) {
-            selectedCategory = nil
-            chosenFilters.removeAll()
-            filterRows.removeAll()
-            groups.removeAll()
-        }
-        if searching, !query.isEmpty { await load(search: query) }
-        else { await load(category: selectedCategory ?? folder?.id) }
     }
 
     private func submitSearch() {
@@ -1778,7 +1782,8 @@ private struct CMSView: View {
         return try await client.home(page: page)
     }
 
-    private func load(search: String? = nil, category: String? = nil) async {
+    private func load(search: String? = nil, category: String? = nil,
+                      refreshScript: Bool = false, refreshMetadata: Bool = false) async {
         listingGeneration += 1
         let generation = listingGeneration
         let started = ContinuousClock.now
@@ -1791,7 +1796,31 @@ private struct CMSView: View {
         loadingMore = false
         defer { if generation == listingGeneration { loading = false } }
         do {
-            let client = try await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
+            let resolver = CSPSourceResolver(source: source)
+            if refreshScript {
+                await SpiderSessionStore.shared.invalidate(site: site, resolver: resolver)
+                guard generation == listingGeneration else { return }
+            }
+            let client = try await SourceClient.make(site: site, resolver: resolver)
+            guard generation == listingGeneration else { return }
+            var refreshedHome: CMSResponse?
+            var targetCategory = refreshMetadata ? selectedCategory : category
+            var targetFilters = chosenFilters
+            if refreshMetadata {
+                let home = try await client.home()
+                guard generation == listingGeneration else { return }
+                if let failure = home.failure { throw failure }
+                // A transient empty home must not erase a taxonomy already on screen.
+                if home.classes.isEmpty && !groups.isEmpty {
+                    error = "重新載入未回傳分類資料，已保留原有分類，請再試一次。"
+                    canLoadMore = false
+                    return
+                }
+                let navigation = home.reconciledNavigation(category: targetCategory, filters: targetFilters)
+                targetCategory = navigation.category
+                targetFilters = navigation.filters
+                refreshedHome = home
+            }
             let response: CMSResponse
             var titles: [Vod]?
             var cursor: DualScriptSearch.Cursor?
@@ -1804,12 +1833,25 @@ private struct CMSView: View {
                 response = answer.page
                 titles = answer.vods
                 cursor = answer.cursor
-            } else if let category {
-                response = try await client.category(id: category, extend: chosenFilters)
+            } else if let category = targetCategory {
+                if let home = refreshedHome, home.listedCategoryID == category, targetFilters.isEmpty {
+                    response = home
+                } else {
+                    response = try await client.category(id: category, extend: targetFilters)
+                }
+            } else if let home = refreshedHome {
+                response = home
             } else {
                 response = try await client.home()
             }
             guard generation == listingGeneration else { return }
+            if let home = refreshedHome {
+                if let failure = response.failure { throw failure }
+                groups = home.categoryGroups
+                filterRows = home.filters
+                selectedCategory = targetCategory
+                chosenFilters = targetFilters
+            }
             searchCursor = cursor
             items = titles ?? response.list
             listingID &+= 1
@@ -1825,9 +1867,11 @@ private struct CMSView: View {
                 recordHealth(.browse, succeeded: !items.isEmpty, site: site, source: source)
             }
             // A category listing usually omits `class`, so keep the set the home call established.
-            if !response.classes.isEmpty { groups = response.categoryGroups }
-            // Same for the filter rows: only the home call carries them.
-            if !response.filters.isEmpty { filterRows = response.filters }
+            if refreshedHome == nil {
+                if !response.classes.isEmpty { groups = response.categoryGroups }
+                // Same for the filter rows: only the home call carries them.
+                if !response.filters.isEmpty { filterRows = response.filters }
+            }
             // A type-4 home already lists its first category, and a spider home with no list of its
             // own falls back to the same — highlight that chip. W-156: a spider home that has its own
             // list (Wwys 今日更新) highlights no category (Android lights its 推荐 tab, not 电影), so
@@ -1838,6 +1882,7 @@ private struct CMSView: View {
         } catch {
             guard generation == listingGeneration else { return }
             self.error = error.localizedDescription
+            if refreshMetadata || refreshScript { canLoadMore = false }
             if !isCancellation(error) {
                 recordHealth(searched ? .search(count: 0, milliseconds: elapsedMilliseconds(since: started)) : .browse,
                              succeeded: false, site: site, source: source)

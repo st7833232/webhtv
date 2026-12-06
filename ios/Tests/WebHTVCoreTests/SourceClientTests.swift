@@ -630,3 +630,29 @@ private final class PlayUrlOnlyAPI: URLProtocol, @unchecked Sendable {
     #expect(try await client.playbackURL(for: Episode(name: "02", url: "https://t4play.invalid/vod/two"), flag: "x")?
         .url.absoluteString == "https://cdn.invalid/two.m3u8")
 }
+
+
+@Test func refreshedNavigationPreservesValidCategoryAndFilters() throws {
+    let home = try JSONDecoder().decode(CMSResponse.self, from: Data(#"""
+    {"class":[{"type_id":"1","type_name":"Parent"},{"type_id":"2","type_name":"Child","type_pid":1}],
+     "filters":{"1":[{"key":"year","name":"Year","value":[{"n":"2026","v":"2026"}]}]}}
+    """#.utf8))
+    let selection = home.reconciledNavigation(category: "2", filters: ["year":"2026","old":"gone"])
+    #expect(selection.category == "2")
+    #expect(selection.filters == ["year":"2026"])
+}
+
+@Test func refreshedNavigationRejectsRemovedCategoryAndFilters() throws {
+    var home = try JSONDecoder().decode(CMSResponse.self, from: Data(#"{"class":[{"type_id":"new","type_name":"New"}]}"#.utf8))
+    home.listedCategoryID = "new"
+    let selection = home.reconciledNavigation(category: "old", filters: ["year":"2026"])
+    #expect(selection.category == "new")
+    #expect(selection.filters.isEmpty)
+}
+
+@Test func refreshedNavigationDoesNotInventCategoryForHomeRecommendations() throws {
+    let home = try JSONDecoder().decode(CMSResponse.self, from: Data(#"{"class":[{"type_id":"new","type_name":"New"}]}"#.utf8))
+    let selection = home.reconciledNavigation(category: nil, filters: [:])
+    #expect(selection.category == nil)
+    #expect(selection.filters.isEmpty)
+}

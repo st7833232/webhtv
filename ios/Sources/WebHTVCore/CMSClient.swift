@@ -40,6 +40,23 @@ public struct CMSResponse: Decodable, Sendable {
         }
     }
 
+    /// Reconcile an existing selection against a newly fetched home response, without changing
+    /// the persisted site identity or keeping filters the new script no longer advertises.
+    public func reconciledNavigation(category: String?, filters selected: [String: String])
+        -> (category: String?, filters: [String: String]) {
+        let validIDs = Set(classes.map(\.id))
+        let kept = category.flatMap { validIDs.contains($0) ? $0 : nil }
+        let fallback = listedCategoryID.flatMap { validIDs.contains($0) ? $0 : nil }
+        let target = kept ?? fallback
+        guard let target, kept == category, category != nil else { return (target, [:]) }
+        let group = categoryGroups.first { $0.id == target || $0.children.contains { $0.id == target } }
+        let rows = filters[target] ?? group.flatMap { filters[$0.id] } ?? []
+        let valid = selected.filter { key, value in
+            rows.contains { row in row.key == key && row.options.contains { $0.value == value } }
+        }
+        return (target, valid)
+    }
+
     /// The category a caller should list first. A parent with no children lists by its own id —
     /// 360zy's 伦理片 and 如意's 电影解说 both return titles that way.
     public var firstListableCategory: CMSCategory? {

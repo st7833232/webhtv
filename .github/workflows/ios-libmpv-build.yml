@@ -295,13 +295,25 @@ jobs:
             "$(printf '%s\n' "$pip_members" | grep -q 'apple_pip_metal' && echo yes || echo no)"
           check "archive members" "$(ar t "$ref_lib" | grep -v '^__.SYMDEF' | sort)" \
                                   "$(ar t "$new_lib" | grep -v '^__.SYMDEF' | grep -v apple_pip | sort)"
+          # Not grep -q on a long producer: it exits at the first match and the producer's
+          # SIGPIPE fails the pipeline under pipefail, which read as "no" (run 47652050721).
           check "W-378 mpv_apple_pip API defined" "yes" \
-            "$(symbols -gUj "$new_lib" | grep -qx _mpv_apple_pip_api_version && echo yes || echo no)"
+            "$(symbols -gUj "$new_lib" | grep -x _mpv_apple_pip_api_version >/dev/null && echo yes || echo no)"
           echo "W-378 apple_pip symbols: $(symbols -gUj "$new_lib" | grep apple_pip | tr '\n' ' ')" >> "$report"
-          check "defined external symbols" "$(symbols -gUj "$ref_lib")" "$(symbols -gUj "$new_lib" | grep -v apple_pip)"
+          mkdir -p "$work/new-members"
+          (cd "$work/new-members" && ar -x "$new_lib")
+          # Everything the apple_pip members define, compiler-made block descriptors included
+          # (run 47652050721: ___block_descriptor_48_e28_v16?0"<MTLCommandBuffer>"8l).
+          pip_defined="$(cd "$work/new-members" && for o in *apple_pip*; do
+                           if [[ -f "$o" ]]; then symbols -gUj "$o" || true; fi; done | sort -u)"
+          echo "W-378 symbols defined by the apple_pip members: $(printf '%s\n' "$pip_defined" | tr '\n' ' ')" >> "$report"
+          check "defined external symbols" "$(symbols -gUj "$ref_lib")" \
+            "$(comm -23 <(symbols -gUj "$new_lib") <(printf '%s\n' "$pip_defined" | sed '/^$/d') | grep -v apple_pip || true)"
+          check "W-378 apple_pip.h in the framework" "yes" \
+            "$([[ -f "$new_fw/Headers/mpv/apple_pip.h" ]] && echo yes || echo no)"
           check "framework files other than the binary" \
             "$(cd "$ref_fw" && find . -type f ! -name Libmpv -exec shasum -a 256 {} + | sort -k 2)" \
-            "$(cd "$new_fw" && find . -type f ! -name Libmpv -exec shasum -a 256 {} + | sort -k 2)"
+            "$(cd "$new_fw" && find . -type f ! -name Libmpv ! -path ./Headers/mpv/apple_pip.h -exec shasum -a 256 {} + | sort -k 2)"
           check "simulator architectures" \
             "$(lipo -archs "$work/ref/Libmpv.xcframework/ios-arm64_x86_64-simulator/Libmpv.framework/Libmpv")" \
             "$(lipo -archs "$work/new/Libmpv.xcframework/ios-arm64_x86_64-simulator/Libmpv.framework/Libmpv")"
@@ -310,8 +322,6 @@ jobs:
           (cd "$work" && ar -x "$ref_lib" "$member" && mv "$member" ref-moltenvk.o)
           (cd "$work" && ar -x "$new_lib" "$member" && mv "$member" new-moltenvk.o)
           allowed="$( (symbols -uj "$work/ref-moltenvk.o"; symbols -uj "$work/new-moltenvk.o") | sort -u)"
-          mkdir -p "$work/new-members"
-          (cd "$work/new-members" && ar -x "$new_lib")
           # Named toolchain exception, accepted by the user on 2026-09-25 (run
           # 36085068570): Xcode 26's clang turns the loop that counts the
           # zero-terminated supported_formats list in filters/f_hwtransfer.c
@@ -329,7 +339,7 @@ jobs:
           # IOS-POC-24: the audio outputs' skip-session-management option. It
           # only guards calls both outputs already make, so it changes no symbol.
           check "WebHTV audio session option in the binary" "yes" \
-            "$(strings -a "$new_lib" | grep -qx skip-session-management && echo yes || echo no)"
+            "$(strings -a "$new_lib" | grep -x skip-session-management >/dev/null && echo yes || echo no)"
           # W-378c1, a named exception: undefined symbols the Apple PiP sink brings in,
           # through its own members and the two upstream members its patches change
           # (vo_gpu_next.c and client.c). They are listed in the report.

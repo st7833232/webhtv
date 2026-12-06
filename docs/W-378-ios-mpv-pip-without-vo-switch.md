@@ -143,7 +143,14 @@
   - mpv `41f6a645068483470267271e1d09966ca3b9f413` 依 recipe 的檔名排序（`base.swift` 第 125–134 行，`contentsOfDirectory(...).sorted()` 後逐一 `git apply`），依序套用 recipe 的 0002、0003，WebHTV 的 0001、0004，以及本次 7 個 patch，全部成功。
   - recipe（`9d057f9c19fa704e242b199d26bc6c5cf23dd5d6`）套用 buildscripts 0001 後，0004 也能乾淨套用。
   - workflow YAML 可正常解析。
-- 尚未完成：L3 CI 編譯（在開發分支手動觸發 `ios-libmpv-build.yml`）。
+- L3 第一次（run `47652050721`，開發分支 `8ee850de`）：
+  - patch 套用、**libmpv 編譯成功**，「Check what the build used」也通過。
+  - compare 報告中，PiP 的正向檢查全部為 same：設定、功能、`video_out_apple_pip_metal.m.o` 成員、`_mpv_apple_pip_api_version`。設定字串、功能清單、archive 成員、moltenvk 以外的未定義符號，在扣除例外後都與上游相同。
+  - 有三項 DIFFERENT，已在 W-378c1-compare 修正：
+    1. 定義符號多了一個由 `apple_pip_metal.m` 的 Objective-C block 產生的 `___block_descriptor_48_e28_v16?0"<MTLCommandBuffer>"8l`。改為把 `apple_pip` 成員定義的所有符號列為例外。
+    2. framework 多了 `Headers/mpv/apple_pip.h`。上游的 module map 是 `umbrella "."`，這個標頭會進入 `Libmpv` 模組，App 可以直接 `import Libmpv` 使用。改為具名例外，並加上存在檢查。
+    3. 「WebHTV audio session option」誤判為 no。`strings | grep -qx` 在 `pipefail` 下，grep 提早結束會讓 producer 收到 SIGPIPE；本機以 `seq 1 200000 | grep -qx 5` 重現同樣的 no。改用不加 `-q` 的 `grep -x … >/dev/null`。同類的 API 檢查也一併改掉。
+  - 經 PiP 成員改變的未定義符號（CoreFoundation、IOSurface、Metal、libplacebo 等）已列在報告中，並且都落在具名例外內。
 - `third_party/mpv-ios/MANIFEST.sha256` 不在本 guard 的範圍內，另以一個 commit 重新產生。原本就漏了 W-262 的 `buildscripts/0003-enable-vvc-decoder.patch` 與 `ffmpeg/0007-…bvc2…patch`，重新產生時一併補上。
 
 ## Recovery anchor

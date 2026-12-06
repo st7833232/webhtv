@@ -149,8 +149,16 @@ public struct CSPSourceResolver: Sendable {
     /// same-origin download and the interpreter has everything. `extend` travels exactly as it does
     /// for every other spider, so a script reading its host out of `ext` needs no special case.
     private func pythonSession(for site: Site) async throws -> SpiderSession {
-        let script = try await PythonSpiderSource.script(for: site, source: source, session: session)
-        let runtime = try PythonSpiderSupport.runtime(script: script, siteKey: site.key)
+        let script = try await downloadPython(for: site)
+        return try pythonSession(for: site, downloaded: script)
+    }
+
+    func downloadPython(for site: Site) async throws -> PythonSpiderSource.Downloaded {
+        try await PythonSpiderSource.download(for: site, source: source, session: session)
+    }
+
+    func pythonSession(for site: Site, downloaded: PythonSpiderSource.Downloaded) throws -> SpiderSession {
+        let runtime = try PythonSpiderSupport.runtime(script: downloaded.text, siteKey: site.key)
         return SpiderSession(site: site, runtime: runtime, extend: resolvedExtend(for: site))
     }
 

@@ -24,11 +24,13 @@ public enum SourceClient: Sendable {
     /// Spider sessions are cached per site by `SpiderSessionStore`, because a spider is stateful:
     /// a rule-engine site downloads its rule file during `init`, and building a fresh session per
     /// call would re-fetch it on every page, every search and every episode.
-    public static func make(site: Site, resolver: CSPSourceResolver) async throws -> SourceClient {
+    public static func make(site: Site, resolver: CSPSourceResolver,
+                            forceScriptRefresh: Bool = false) async throws -> SourceClient {
         guard resolver.canResolve(site) else { return .cms(try CMSClient(site: site)) }
         // W-313 review N-3: building a session (a script download, a Python import) occupies the site too.
         return .spider(try await SiteActivity.shared.tracking(site.id) {
-            try await SpiderSessionStore.shared.session(for: site, resolver: resolver)
+            try await SpiderSessionStore.shared.session(for: site, resolver: resolver,
+                                                        forceRefresh: forceScriptRefresh)
         }, site)
     }
 
@@ -451,47 +453,124 @@ public actor SpiderSessionStore {
         }
     }
 
+    public struct PythonStatus: Sendable {
+        public let runningSHA256: String?
+        public let downloadedAt: Date?
+        public let loadedAt: Date?
+        public let checkedAt: Date
+        public let error: String?
+    }
+
     private var sessions = [Identity: SpiderSession]()
+    private var pythonStatuses = [Identity: PythonStatus]()
+    private struct Candidate: Sendable {
+        let session: SpiderSession
+        let download: PythonSpiderSource.Downloaded?
+    }
     private struct Pending {
         let id: UUID
-        let task: Task<SpiderSession, Error>
+        let task: Task<Candidate, Error>
     }
     private var pending = [Identity: Pending]()
+    private let pythonRefreshInterval: TimeInterval
 
-    public init() {}
+    public init(pythonRefreshInterval: TimeInterval = 60) {
+        self.pythonRefreshInterval = max(0, pythonRefreshInterval)
+    }
+
+    public func pythonStatus(for site: Site, resolver: CSPSourceResolver) -> PythonStatus? {
+        pythonStatuses[Identity(site: site, resolver: resolver)]
+    }
+
+    /// Recheck the currently visible Python site on foreground return, but only if already loaded.
+    public func refreshPythonIfNeeded(site: Site, resolver: CSPSourceResolver) async -> Bool {
+        let identity = Identity(site: site, resolver: resolver)
+        guard site.isPythonSpider, let old = sessions[identity] else { return false }
+        guard let refreshed = try? await session(for: site, resolver: resolver) else { return false }
+        return old !== refreshed && sessions[identity] === refreshed
+    }
+
+    /// Explicitly update every previously loaded Python site in this configuration.
+    /// Unvisited sites have no runtime to replace and fetch on their first use.
+    public func refreshLoadedPython(sites: [Site], resolver: CSPSourceResolver) async -> Int {
+        var changed = 0
+        for site in sites where site.isPythonSpider {
+            if Task.isCancelled { break }
+            let identity = Identity(site: site, resolver: resolver)
+            guard let old = sessions[identity] else { continue }
+            if let refreshed = try? await session(for: site, resolver: resolver, forceRefresh: true),
+               old !== refreshed, sessions[identity] === refreshed {
+                changed += 1
+            }
+        }
+        return changed
+    }
 
     /// Async since IOS-POC-6B: a drpy site fetches and verifies its engine before it has a runtime.
     /// A `csp_*` site still builds without touching the network.
-    public func session(for site: Site, resolver: CSPSourceResolver) async throws -> SpiderSession {
+    public func session(for site: Site, resolver: CSPSourceResolver,
+                        forceRefresh: Bool = false) async throws -> SpiderSession {
         try Task.checkCancellation()
         let identity = Identity(site: site, resolver: resolver)
-        if let existing = sessions[identity] { return existing }
+        let existing = sessions[identity]
+        let prior = pythonStatuses[identity]
+        if let existing, !forceRefresh {
+            if !site.isPythonSpider { return existing }
+            if pending[identity] == nil, let prior,
+               Date().timeIntervalSince(prior.checkedAt) < pythonRefreshInterval {
+                return existing
+            }
+        }
         let work: Pending
         if let existing = pending[identity] {
             work = existing
         } else {
-            // The producer is independent of any one view's lifetime. Concurrent callers
-            // share it; leaving a view must not cancel another caller's script download.
+            // Independent of any one view's lifetime; concurrent callers share the download.
             work = Pending(id: UUID(), task: Task {
-                try await resolver.session(for: site)
+                guard site.isPythonSpider else {
+                    return Candidate(session: try await resolver.session(for: site), download: nil)
+                }
+                let download = try await resolver.downloadPython(for: site)
+                if let existing, prior?.runningSHA256 == download.sha256 {
+                    return Candidate(session: existing, download: download)
+                }
+                let replacement = try resolver.pythonSession(for: site, downloaded: download)
+                try await replacement.prepare()
+                return Candidate(session: replacement, download: download)
             })
             pending[identity] = work
         }
         do {
-            let session = try await work.task.value
-            // Refresh removes the pending identity. An older completion cannot overwrite
-            // a replacement runtime or remove its pending task.
+            let candidate = try await work.task.value
+            // A superseded completion cannot replace a newer runtime or its version record.
             if pending[identity]?.id == work.id {
-                sessions[identity] = session
+                sessions[identity] = candidate.session
+                if let download = candidate.download {
+                    pythonStatuses[identity] = PythonStatus(
+                        runningSHA256: download.sha256,
+                        downloadedAt: download.downloadedAt,
+                        loadedAt: existing === candidate.session ? prior?.loadedAt : Date(),
+                        checkedAt: Date(), error: nil)
+                }
                 pending.removeValue(forKey: identity)
             }
             try Task.checkCancellation()
-            return session
+            return candidate.session
         } catch {
             if pending[identity]?.id == work.id {
+                if site.isPythonSpider {
+                    pythonStatuses[identity] = PythonStatus(
+                        runningSHA256: prior?.runningSHA256,
+                        downloadedAt: prior?.downloadedAt, loadedAt: prior?.loadedAt,
+                        checkedAt: Date(), error: error.localizedDescription)
+                }
                 pending.removeValue(forKey: identity)
             }
             try Task.checkCancellation()
+            // Automatic checks preserve the last working runtime. Explicit refresh reports failure.
+            if site.isPythonSpider, !forceRefresh, let fallback = sessions[identity] {
+                return fallback
+            }
             throw error
         }
     }
@@ -501,6 +580,7 @@ public actor SpiderSessionStore {
     public func invalidate(site: Site, resolver: CSPSourceResolver) {
         let identity = Identity(site: site, resolver: resolver)
         sessions.removeValue(forKey: identity)
+        pythonStatuses.removeValue(forKey: identity)
         pending.removeValue(forKey: identity)
     }
 
@@ -524,6 +604,7 @@ public actor SpiderSessionStore {
     /// last holder lets go, which is exactly the right moment — later than this method, on purpose.
     public func reset() async {
         sessions.removeAll()
+        pythonStatuses.removeAll()
         pending.removeAll()
         #if canImport(Network)
         SpiderProxyServer.shared.forgetSites() // W-270

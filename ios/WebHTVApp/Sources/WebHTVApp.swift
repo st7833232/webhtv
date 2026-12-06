@@ -249,6 +249,7 @@ private struct ConfigView: View {
                         askingRemote = true
                     },
                     onRefresh: { Task { await refreshRemote() } },
+                    onPythonUpdated: { scriptRevision += 1 },
                     onOpenHome: { selectedTab = 0 },
                     saved: saved,
                     onUseSaved: { entry in use(entry) },
@@ -421,8 +422,22 @@ private struct ConfigView: View {
         // W-313: back in the app, a round when the last one is 30 minutes old (`FollowCenter.check`).
         .onChangeCompat(of: scenePhase) { _, phase in
             // The launch round goes first, after launch has settled; only later returns start one here.
-            guard phase == .active, !sites.isEmpty, followCenter.hasChecked else { return }
-            Task { await followCenter.check(sites: sites, source: source, waiting: waitingSites, forced: false) }
+            guard phase == .active, !sites.isEmpty else { return }
+            if selectedTab == 0, let site = sites.first(where: { $0.id == selectedSiteID }) ?? sites.first,
+               site.isPythonSpider {
+                let currentSource = source
+                Task {
+                    let changed = await SpiderSessionStore.shared.refreshPythonIfNeeded(
+                        site: site, resolver: CSPSourceResolver(source: currentSource))
+                    if changed, source.identity == currentSource.identity, selectedTab == 0,
+                       (selectedSiteID ?? sites.first?.id) == site.id {
+                        scriptRevision += 1
+                    }
+                }
+            }
+            if followCenter.hasChecked {
+                Task { await followCenter.check(sites: sites, source: source, waiting: waitingSites, forced: false) }
+            }
         }
         .alert("加入設定來源", isPresented: $askingRemote) {
             TextField("名稱", text: $remoteName)
@@ -1452,7 +1467,9 @@ private struct CMSView: View {
     private func reloadListing(refreshScript: Bool = false, reloadMetadata: Bool = false) async {
         let isRemoteScript = site.isPythonSpider || site.isDrpySpider
         let invalidate = refreshScript && isRemoteScript
+        // Search refresh must not depend on a successful home/category metadata request.
         let refreshHome = folder == nil && isRemoteScript && (reloadMetadata || refreshScript)
+            && !(searching && !query.isEmpty)
         // Keep visible navigation until a fresh home response and the desired listing succeed.
         // A search/category response alone cannot replace the home taxonomy.
         if searching, !query.isEmpty {
@@ -1804,11 +1821,12 @@ private struct CMSView: View {
         defer { if generation == listingGeneration { loading = false } }
         do {
             let resolver = CSPSourceResolver(source: source)
-            if refreshScript {
+            if refreshScript && !site.isPythonSpider {
                 await SpiderSessionStore.shared.invalidate(site: site, resolver: resolver)
                 guard generation == listingGeneration else { return }
             }
-            let client = try await SourceClient.make(site: site, resolver: resolver)
+            let client = try await SourceClient.make(site: site, resolver: resolver,
+                                                     forceScriptRefresh: refreshScript && site.isPythonSpider)
             guard generation == listingGeneration else { return }
             var refreshedHome: CMSResponse?
             var targetCategory = refreshMetadata ? selectedCategory : category
@@ -2665,6 +2683,74 @@ private struct SubtitleCredentialRow: View {
     }
 }
 
+private struct PythonVersionsView: View {
+    let sites: [Site]
+    let source: ConfigSource
+    let onUpdated: () -> Void
+    @State private var statuses: [Site.ID: SpiderSessionStore.PythonStatus] = [:]
+    @State private var updating = false
+
+    private var pythonSites: [Site] { sites.filter { $0.isPythonSpider } }
+
+    var body: some View {
+        List {
+            Section {
+                Button(updating ? "更新中…" : "強制更新所有已載入 PY") {
+                    updating = true
+                    Task {
+                        let changed = await SpiderSessionStore.shared.refreshLoadedPython(
+                            sites: pythonSites, resolver: CSPSourceResolver(source: source))
+                        await reloadStatuses()
+                        updating = false
+                        if changed > 0 { onUpdated() }
+                    }
+                }
+                .disabled(updating)
+            } footer: {
+                Text("使用站台時每 60 秒檢查一次下載內容；未使用過的站台首次開啟才下載。內容未變更不重建 Runtime，更新失敗保留可用版本。SHA-256 是實際下載內容的識別，不代表遠端 CDN 一定已同步。")
+            }
+            ForEach(pythonSites) { site in
+                Section(zhTW(site.name.displayName)) {
+                    if let status = statuses[site.id] {
+                        if let hash = status.runningSHA256 {
+                            Text("執行版本 SHA-256").font(.caption).foregroundStyle(.secondary)
+                            Text(verbatim: hash).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        } else {
+                            Text("尚無可用版本")
+                        }
+                        if let downloaded = status.downloadedAt {
+                            LabeledContent("最後成功下載") { Text(downloaded, style: .relative) }
+                        }
+                        if let loaded = status.loadedAt {
+                            LabeledContent("Runtime 載入時間") { Text(loaded, style: .relative) }
+                        }
+                        LabeledContent("最後檢查") { Text(status.checkedAt, style: .relative) }
+                        if let error = status.error {
+                            Text("更新失敗：\(error)").font(.caption).foregroundStyle(.orange)
+                        } else {
+                            Text("已比對下載版本").font(.caption).foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("尚未載入").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("PY 版本與快取")
+        .task { await reloadStatuses() }
+        .refreshable { await reloadStatuses() }
+    }
+
+    private func reloadStatuses() async {
+        let resolver = CSPSourceResolver(source: source)
+        var snapshot: [Site.ID: SpiderSessionStore.PythonStatus] = [:]
+        for site in pythonSites {
+            snapshot[site.id] = await SpiderSessionStore.shared.pythonStatus(for: site, resolver: resolver)
+        }
+        statuses = snapshot
+    }
+}
+
 private struct SettingsView: View {
     @ObservedObject private var displayModel = TaiwanDisplay.shared
     let sites: [Site]
@@ -2686,6 +2772,7 @@ private struct SettingsView: View {
     /// The 加入設定來源 prompt lives on `ConfigView`, which the empty state needs it on as well.
     let onAskRemote: () -> Void
     let onRefresh: () -> Void
+    let onPythonUpdated: () -> Void
     let onOpenHome: () -> Void
     /// IOS-POC-10D
     let saved: SavedSourceList
@@ -2985,6 +3072,11 @@ private extension SettingsView {
             Button("加入設定來源", action: onAskRemote)
             if isRemote {
                 Button(refreshing ? "更新中…" : "重新整理", action: onRefresh).disabled(refreshing)
+            }
+            if sites.contains(where: { $0.isPythonSpider }) {
+                NavigationLink("PY 版本與快取") {
+                    PythonVersionsView(sites: sites, source: source, onUpdated: onPythonUpdated)
+                }
             }
             if let depotURL = activeSource?.depot?.url {
                 Button("重新整理倉清單") { onRefreshDepot(depotURL) }.disabled(refreshing)

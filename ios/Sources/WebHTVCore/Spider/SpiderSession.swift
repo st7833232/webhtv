@@ -19,7 +19,17 @@ public actor SpiderSession {
     private func start() async throws {
         guard !started else { return }
         started = true
-        try await runtime.initialize(extend: extend)
+        do {
+            try await runtime.initialize(extend: extend)
+        } catch {
+            started = false
+            throw error
+        }
+    }
+
+    /// A replacement Python runtime is initialized before publishing it to other callers.
+    func prepare() async throws {
+        try await start()
     }
 
     public func home(filter: Bool = true) async throws -> String {

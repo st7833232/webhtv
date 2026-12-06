@@ -149,6 +149,52 @@ private func withRuntime<T>(_ body: () async throws -> T) async rethrows -> T {
         }
     }
 
+    @Test func pythonVersionRefreshReusesSameHashAndReplacesChangedHash() async throws {
+        let target = try site(#"{"key":"version","name":"Version","type":3,"api":"./py/versioned.py"}"#)
+        try await withRuntime {
+            ScriptServer.setVersion(0)
+            defer { ScriptServer.setVersion(0) }
+            let resolver = CSPSourceResolver(source: .remote(URL(string: "https://py.invalid/base/config.json")!),
+                                             session: stubbedSession())
+            let store = SpiderSessionStore(pythonRefreshInterval: 0)
+            let first = try await store.session(for: target, resolver: resolver)
+            let original = try #require(await store.pythonStatus(for: target, resolver: resolver))
+            let unchanged = try await store.session(for: target, resolver: resolver, forceRefresh: true)
+            #expect(first === unchanged)
+            #expect(await store.pythonStatus(for: target, resolver: resolver)?.runningSHA256 == original.runningSHA256)
+            ScriptServer.setVersion(1)
+            let second = try await store.session(for: target, resolver: resolver)
+            #expect(first !== second)
+            let current = try #require(await store.pythonStatus(for: target, resolver: resolver))
+            #expect(current.runningSHA256 != original.runningSHA256)
+            ScriptServer.setVersion(2)
+            let fallback = try await store.session(for: target, resolver: resolver)
+            #expect(fallback === second)
+            #expect(await store.pythonStatus(for: target, resolver: resolver)?.error != nil)
+            await #expect(throws: (any Error).self) {
+                _ = try await store.session(for: target, resolver: resolver, forceRefresh: true)
+            }
+            #expect(await store.pythonStatus(for: target, resolver: resolver)?.runningSHA256 == current.runningSHA256)
+        }
+    }
+
+    @Test func pythonVersionTTLDefersAutomaticCheckButNotExplicitRefresh() async throws {
+        let target = try site(#"{"key":"ttl","name":"TTL","type":3,"api":"./py/versioned.py"}"#)
+        try await withRuntime {
+            ScriptServer.setVersion(0)
+            defer { ScriptServer.setVersion(0) }
+            let resolver = CSPSourceResolver(source: .remote(URL(string: "https://py.invalid/base/config.json")!),
+                                             session: stubbedSession())
+            let store = SpiderSessionStore()
+            let first = try await store.session(for: target, resolver: resolver)
+            ScriptServer.setVersion(1)
+            let cached = try await store.session(for: target, resolver: resolver)
+            #expect(cached === first)
+            let updated = try await store.session(for: target, resolver: resolver, forceRefresh: true)
+            #expect(updated !== first)
+        }
+    }
+
     @Test func aCancelledScriptCallerPropagatesCancellation() async throws {
         let target = try site(#"{"key":"p","name":"p","type":3,"api":"./py/small.py"}"#)
         let task = Task {
@@ -192,18 +238,25 @@ private func withRuntime<T>(_ body: () async throws -> T) async rethrows -> T {
 // MARK: - a server that answers two scripts, one of them far too big
 
 private final class ScriptServer: URLProtocol, @unchecked Sendable {
+    private static let versionLock = NSLock()
+    nonisolated(unsafe) private static var version = 0
+    static func setVersion(_ value: Int) { versionLock.withLock { version = value } }
+
     override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "py.invalid" }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
 
     override func startLoading() {
         let path = request.url?.lastPathComponent ?? ""
+        let version = Self.versionLock.withLock { Self.version }
         let body = switch path {
+        case "versioned.py": Data("# version \(version)\nclass Spider: pass\n".utf8)
         case "huge.py": Data(repeating: UInt8(ascii: "#"), count: PythonSpiderSource.maximumScriptBytes + 1)
         case "edge.py": Data(repeating: UInt8(ascii: "#"), count: PythonSpiderSource.maximumScriptBytes)
         default: Data("from base.spider import Spider\nclass Spider(Spider):\n    pass\n".utf8)
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil,
+        let status = path == "versioned.py" && version == 2 ? 503 : 200
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": "text/plain"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: body)

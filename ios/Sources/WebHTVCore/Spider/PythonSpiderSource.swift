@@ -38,8 +38,19 @@ public enum PythonSpiderSource {
     ///
     /// An imported configuration file has no origin, so it can never satisfy the same-origin rule
     /// and a Python site is refused outright rather than fetched from wherever the path points.
+    public struct Downloaded: Sendable {
+        public let text: String
+        public let sha256: String
+        public let downloadedAt: Date
+    }
+
     public static func script(for site: Site, source: ConfigSource,
                               session: URLSession = .webHTV) async throws -> String {
+        try await download(for: site, source: source, session: session).text
+    }
+
+    public static func download(for site: Site, source: ConfigSource,
+                                session: URLSession = .webHTV) async throws -> Downloaded {
         guard let origin = source.baseURL else { throw Failure.noRemoteConfiguration }
         guard let resolved = source.resourceURL(for: site.api) else {
             throw Failure.rejected(reference: site.api, reason: "the path does not resolve against the configuration")
@@ -76,7 +87,7 @@ public enum PythonSpiderSource {
         guard let text = String(data: data, encoding: .utf8) else {
             throw Failure.notText(url.lastPathComponent)
         }
-        return text
+        return Downloaded(text: text, sha256: DrpyEngine.digest(data), downloadedAt: Date())
     }
 }
 

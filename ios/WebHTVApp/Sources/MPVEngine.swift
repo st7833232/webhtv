@@ -49,6 +49,13 @@ final class MPVEngine: PlaybackEngine {
     /// …or this long once the app is active, if that frame is never announced (the user's choice,
     /// 2026-09-29; the simulator's rebuild took 0.4-0.7 s).
     private static let metalRevealTimeout: Duration = .seconds(1)
+    /// W-383: the frame taken as the app resigns, shown over the video once it is in the background:
+    /// releasing the track there (below) left the Metal layer black until the rebuilt output drew.
+    private var stillFrame: CGImage?
+    private var stillRemoval: Task<Void, Never>?
+    private var stillForegroundAt: Date?
+    /// The cover always goes this long after the app is active, if no new frame is announced.
+    private static let stillTimeout: Duration = .seconds(2)
 
     init() {
         core = MPVPlayerCore(layer: view.metalLayer)
@@ -68,6 +75,7 @@ final class MPVEngine: PlaybackEngine {
                 // while backgrounded; PiP has its own system-managed playback presentation.
                 self?.setDisplaySleepPrevented(false)
                 guard self?.pictureInPicture?.isActive != true else { return }
+                self?.showStill()
                 core.setVideoTrackEnabled(false)
             }
         })
@@ -78,7 +86,33 @@ final class MPVEngine: PlaybackEngine {
                 core.setVideoTrackEnabled(true)
                 guard let self else { return }
                 self.setDisplaySleepPrevented(self.playbackIntendsToRun)
+                self.awaitStillRemoval()
             }
+        })
+        // W-383: taken while the GPU is still the app's — in the background it is not (W-378 §10).
+        // Not while Picture in Picture has the video, nor while the Metal picture is hidden for it.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self, core] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.stillFrame = nil   // only this moment's frame, never an older one
+                guard self.pictureInPicture?.isActive != true, self.view.showsMetal, self.isLoaded else { return }
+                core.currentFrameImage { [weak self] image in
+                    guard let self else { return }
+                    self.stillFrame = image
+                    // Answered after the app had already gone: cover now, unless PiP took the video.
+                    if UIApplication.shared.applicationState == .background, self.pictureInPicture?.isActive != true {
+                        self.showStill()
+                    }
+                }
+            }
+        })
+        // W-383: back without having left (Control Center, a banner): the frame taken is not needed.
+        observers.append(NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.stillFrame = nil }
         })
         // W-272: AirPlay audio. Posted on a secondary thread; the core decides on its own queue.
         observers.append(NotificationCenter.default.addObserver(
@@ -98,6 +132,8 @@ final class MPVEngine: PlaybackEngine {
 
     func load(_ request: PlaybackLoadRequest) {
         firstFrameWatchdog?.cancel()
+        stillFrame = nil   // W-383: another file's frame is never the cover
+        removeStill("new file")
         lastAudioDiagnostic = ""
         seekAsked = nil
         seeksLanding = []
@@ -185,6 +221,7 @@ final class MPVEngine: PlaybackEngine {
         pictureInPicture?.invalidate()
         pictureInPicture = nil
         firstFrameWatchdog?.cancel()
+        removeStill("teardown")
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
         onFailure = nil
@@ -242,6 +279,56 @@ final class MPVEngine: PlaybackEngine {
         view.fadeMetalIn { [weak self] in self?.pictureInPicture?.refreshPlaceholder() }
     }
 
+    /// W-383: the cover goes on with the track's release. Without a frame nothing is shown, as before.
+    private func showStill() {
+        guard let stillFrame, view.still == nil else { return }
+        view.still = stillFrame
+        self.stillFrame = nil   // a full frame (33 MB at 4K) is held only while it covers
+        PlaybackSession.log.notice("[playback] mpv still cover on (\(stillFrame.width)x\(stillFrame.height))")
+    }
+
+    /// Back in the foreground: the cover stays until mpv announces the rebuilt output, or at the
+    /// latest `stillTimeout` after the app is active, so it can never stay up over a live picture.
+    private func awaitStillRemoval() {
+        guard view.still != nil else { return }
+        stillForegroundAt = Date()
+        stillRemoval?.cancel()
+        stillRemoval = Task { @MainActor [weak self] in
+            while UIApplication.shared.applicationState != .active {
+                guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return }
+            }
+            guard (try? await Task.sleep(for: Self.stillTimeout)) != nil else { return }
+            self?.removeStill("timeout")
+        }
+    }
+
+    /// The rebuilt output is configured; its first frame is not announced (no event follows a track
+    /// switch, Simulator run). With video, mpv's playhead moves as frames are shown, so the cover goes
+    /// with the first move — paused, the timeout takes it, over the same frame.
+    /// shortcut: a playhead move stands in for "drawn"; a per-frame signal from mpv would be exact.
+    private func removeStillWhenPlaybackMoves() {
+        let from = core.snapshot.position
+        stillRemoval?.cancel()
+        stillRemoval = Task { @MainActor [weak self] in
+            for _ in 0..<40 {   // 2 s, as `stillTimeout`
+                guard (try? await Task.sleep(for: .milliseconds(50))) != nil, let self else { return }
+                if self.core.snapshot.position != from { return self.removeStill("playhead moved") }
+            }
+            self?.removeStill("timeout")
+        }
+    }
+
+    private func removeStill(_ reason: String) {
+        stillRemoval?.cancel()
+        stillRemoval = nil
+        stillFrame = nil
+        guard view.still != nil else { return }
+        view.still = nil
+        let since = stillForegroundAt.map { "\(Int(Date().timeIntervalSince($0) * 1000))ms after the foreground" } ?? "in the background"
+        stillForegroundAt = nil
+        PlaybackSession.log.notice("[playback] mpv still cover off (\(reason, privacy: .public)) \(since, privacy: .public)")
+    }
+
     /// `UIApplication.isIdleTimerDisabled` is app-wide, so every MPV lifecycle exit must release it.
     private func setDisplaySleepPrevented(_ prevented: Bool) {
         guard UIApplication.shared.isIdleTimerDisabled != prevented else { return }
@@ -263,6 +350,9 @@ final class MPVEngine: PlaybackEngine {
             }
         case .videoReconfigured(let width, let height):
             firstFrameWatchdog?.cancel()
+            if width > 0, height > 0, stillRemoval != nil, UIApplication.shared.applicationState != .background {
+                removeStillWhenPlaybackMoves()
+            }
             // Zero is the track being released, not a new shape: the last shape stays.
             if width > 0, height > 0 {
                 pictureInPicture?.videoSizeChanged(width: width, height: height)
@@ -270,6 +360,7 @@ final class MPVEngine: PlaybackEngine {
             }
         case .playbackRestarted:
             if awaitingMetalFrame { revealMetal() }
+            if stillRemoval != nil, UIApplication.shared.applicationState != .background { removeStill("playback restarted") }
             let landing = seeksLanding
             seeksLanding = []
             landing.forEach { $0() }
@@ -320,6 +411,7 @@ final class MPVEngine: PlaybackEngine {
 final class MPVVideoView: UIView {
     private let metalView = MPVMetalView()
     private let sampleBufferView = MPVSampleBufferView()
+    private let stillView = UIImageView()
     var metalLayer: CAMetalLayer { metalView.layer as! CAMetalLayer }
     var sampleBufferLayer: AVSampleBufferDisplayLayer { sampleBufferView.layer as! AVSampleBufferDisplayLayer }
     private var laidOutSize = CGSize.zero
@@ -334,6 +426,14 @@ final class MPVVideoView: UIView {
     /// up to fill a portrait screen and then snapped back into its bars. Nil until mpv says.
     var videoSize: CGSize? {
         didSet { if videoSize != oldValue { setNeedsLayout() } }
+    }
+    /// W-383: the last frame, over the Metal picture while the app is away and until the rebuilt
+    /// output draws (`MPVEngine.removeStill`). Nil shows nothing, as before.
+    var still: CGImage? {
+        didSet {
+            stillView.image = still.map { UIImage(cgImage: $0) }
+            stillView.isHidden = still == nil
+        }
     }
 
     /// IOS-POC-17H-3: from transparent to opaque over 0.15 s, on top of the sample-buffer picture.
@@ -352,6 +452,9 @@ final class MPVVideoView: UIView {
         // PiP start from it automatically.
         addSubview(sampleBufferView)
         addSubview(metalView)
+        stillView.contentMode = .scaleToFill   // framed to the display shape, as the PiP layer is
+        stillView.isHidden = true
+        addSubview(stillView)
     }
 
     required init?(coder: NSCoder) { fatalError("not used from a storyboard") }
@@ -360,6 +463,7 @@ final class MPVVideoView: UIView {
         super.layoutSubviews()
         metalView.frame = bounds
         sampleBufferView.frame = videoSize.map { AVMakeRect(aspectRatio: $0, insideRect: bounds) } ?? bounds
+        stillView.frame = sampleBufferView.frame
         let size = bounds.size
         guard size.width > 1, size.height > 1, size != laidOutSize else { return }
         laidOutSize = size
@@ -800,32 +904,56 @@ final class MPVPlayerCore: @unchecked Sendable {
     /// software output's first frame, instead of the black placeholder. Only while Metal has the video.
     func showCurrentFrame(on renderer: MPVSoftwareRenderer) {
         queue.async { [self] in
-            guard let mpv, software == nil else { return }
-            var result = mpv_node()
-            let status = "screenshot-raw".withCString { name in
-                var args: [UnsafePointer<CChar>?] = [name, nil]
-                return mpv_command_ret(mpv, &args, &result)
-            }
-            guard status >= 0 else { return }
-            defer { mpv_free_node_contents(&result) }
-            guard result.format == MPV_FORMAT_NODE_MAP, let map = result.u.list?.pointee,
-                  let keys = map.keys, let values = map.values else { return }
-            var width = 0, height = 0, stride = 0
-            var bytes: UnsafeRawPointer?
-            for index in 0..<Int(map.num) {
-                guard let key = keys[index] else { continue }
-                let value = values[index]
-                switch String(cString: key) {
-                case "w": width = Int(value.u.int64)
-                case "h": height = Int(value.u.int64)
-                case "stride": stride = Int(value.u.int64)
-                case "data": bytes = value.u.ba.flatMap { UnsafeRawPointer($0.pointee.data) }
-                default: break
-                }
-            }
-            guard let bytes, stride >= width * 4 else { return }
-            renderer.showStill(width: width, height: height, stride: stride, bytes: bytes)
+            withCurrentFrame { renderer.showStill(width: $0, height: $1, stride: $2, bytes: $3) }
         }
+    }
+
+    /// W-383 — the same frame as an image, for the cover the app keeps over the video while it is
+    /// away. Nil when there is none (no video, or the software output has it).
+    func currentFrameImage(_ done: @escaping @MainActor (CGImage?) -> Void) {
+        queue.async { [self] in
+            nonisolated(unsafe) var image: CGImage?
+            withCurrentFrame { width, height, stride, bytes in
+                // bgr0: B, G, R, unused — a little-endian xRGB word. The bytes live only for the call.
+                guard let provider = CGDataProvider(data: Data(bytes: bytes, count: stride * height) as CFData) else { return }
+                image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: stride,
+                                space: CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue
+                                                         | CGBitmapInfo.byteOrder32Little.rawValue),
+                                provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+            }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(image) } }
+        }
+    }
+
+    /// `screenshot-raw` on the core's queue: `body` gets width, height, stride and bgr0 bytes, valid
+    /// only during the call.
+    private func withCurrentFrame(_ body: (Int, Int, Int, UnsafeRawPointer) -> Void) {
+        guard let mpv, software == nil else { return }
+        var result = mpv_node()
+        let status = "screenshot-raw".withCString { name in
+            var args: [UnsafePointer<CChar>?] = [name, nil]
+            return mpv_command_ret(mpv, &args, &result)
+        }
+        guard status >= 0 else { return }
+        defer { mpv_free_node_contents(&result) }
+        guard result.format == MPV_FORMAT_NODE_MAP, let map = result.u.list?.pointee,
+              let keys = map.keys, let values = map.values else { return }
+        var width = 0, height = 0, stride = 0
+        var bytes: UnsafeRawPointer?
+        for index in 0..<Int(map.num) {
+            guard let key = keys[index] else { continue }
+            let value = values[index]
+            switch String(cString: key) {
+            case "w": width = Int(value.u.int64)
+            case "h": height = Int(value.u.int64)
+            case "stride": stride = Int(value.u.int64)
+            case "data": bytes = value.u.ba.flatMap { UnsafeRawPointer($0.pointee.data) }
+            default: break
+            }
+        }
+        guard let bytes, width > 1, height > 1, stride >= width * 4 else { return }
+        body(width, height, stride, bytes)
     }
 
     /// IOS-POC-17H — Picture in Picture is starting: move the video from Metal to `renderer`.

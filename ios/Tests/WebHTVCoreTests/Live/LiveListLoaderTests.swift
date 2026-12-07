@@ -28,7 +28,7 @@ final class LiveListSite: URLProtocol, @unchecked Sendable {
         if url.path == "/trickle.txt" {
             client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
                                 cacheStoragePolicy: .notAllowed)
-            func drip() {
+            @Sendable func drip() {
                 guard trickling else { return }
                 client?.urlProtocol(self, didLoad: Data("#".utf8))
                 DispatchQueue.global().asyncAfter(deadline: .now() + 0.1, execute: drip)

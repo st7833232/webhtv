@@ -8,7 +8,7 @@ import Testing
 // and their neoplay replies, BOM included) and hand-made edge replies.
 
 /// Answers m.ting15.com by path and query, and remembers every request with its form body.
-final class JinxiaSite: URLProtocol, @unchecked Sendable {
+final class JinxiaSite: URLProtocol {
     struct Seen { let method: String; let url: URL; let headers: [String: String]; let body: String }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: (status: Int, body: Data)] = [:]

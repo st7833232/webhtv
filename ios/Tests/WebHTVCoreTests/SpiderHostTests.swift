@@ -1,4 +1,5 @@
 import CommonCrypto
+import CryptoKit
 import Foundation
 import JavaScriptCore
 import Testing
@@ -668,9 +669,8 @@ private func directCipher(_ algorithm: Int, _ options: CCOptions, key: String, i
         let data = Array(text.utf8)
         switch algorithm.lowercased() {
         case "md5":
-            var out = [UInt8](repeating: 0, count: Int(CC_MD5_DIGEST_LENGTH))
-            _ = CC_MD5(data, CC_LONG(data.count), &out)
-            return hex(out)
+            // CC_MD5 is deprecated; RFC 1321's own answers below keep an independent check on MD5.
+            return hex(Array(Insecure.MD5.hash(data: data)))
         case "sha1":
             var out = [UInt8](repeating: 0, count: Int(CC_SHA1_DIGEST_LENGTH))
             _ = CC_SHA1(data, CC_LONG(data.count), &out)
@@ -692,6 +692,9 @@ private func directCipher(_ algorithm: Int, _ options: CCOptions, key: String, i
         CCHmac(CCHmacAlgorithm(cc), secret, secret.count, data, data.count, &out)
         return hex(out)
     }
+    // RFC 1321 §A.5 test suite.
+    #expect(crypto.invokeMethod("digest", withArguments: ["md5", ""])?.toString() == "d41d8cd98f00b204e9800998ecf8427e")
+    #expect(crypto.invokeMethod("digest", withArguments: ["md5", "abc"])?.toString() == "900150983cd24fb0d6963f7d28e17f72")
     let alphabet = Array("aZ09 -_$#%往返繁體🎬\u{00e9}")
     var random = SystemRandomNumberGenerator()
     let messages = ["", "abc", "往返 🎬", String(repeating: "x", count: 1000)]

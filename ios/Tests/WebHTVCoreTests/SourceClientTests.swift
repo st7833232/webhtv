@@ -273,7 +273,7 @@ private final class OneShotHTTPServer: @unchecked Sendable {
         listener.newConnectionHandler = { [weak self] connection in
             self?.lock.withLock { self?.connections.append(connection) }
             connection.start(queue: .global())
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { data, _, _, _ in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 8192) { [weak self] data, _, _, _ in
                 if let data { self?.record(String(decoding: data, as: UTF8.self)) }
                 connection.send(content: reply, completion: .contentProcessed { _ in
                     if closes { connection.cancel() }

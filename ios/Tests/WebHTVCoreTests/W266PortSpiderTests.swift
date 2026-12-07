@@ -8,7 +8,7 @@ import Testing
 // test pins one upstream behaviour or one deliberate difference.
 
 /// Answers every host the seven spiders call through one handler, and remembers each request with its body.
-final class W266Site: URLProtocol, @unchecked Sendable {
+final class W266Site: URLProtocol {
     struct Seen { let url: URL; let body: String; let headers: [String: String] }
     typealias Handler = @Sendable (URL, String) -> (Int, String)?
     private static let lock = NSLock()

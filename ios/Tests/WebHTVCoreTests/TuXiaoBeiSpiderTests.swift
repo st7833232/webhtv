@@ -4,7 +4,7 @@ import Testing
 @testable import WebHTVCore
 
 /// Answers only the exact URLs a test routes, so a wrong query never gets a fixture (TXB-07).
-final class TuXiaoBeiMockProtocol: URLProtocol, @unchecked Sendable {
+final class TuXiaoBeiMockProtocol: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var routes: [String: (Data, Int)] = [:]
     nonisolated(unsafe) private static var recorded: [URLRequest] = []

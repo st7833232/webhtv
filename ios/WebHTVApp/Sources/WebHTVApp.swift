@@ -10673,6 +10673,13 @@ private struct PlayerSurface: UIViewControllerRepresentable {
             PlaybackSession.shared.pictureInPictureActive = true
         }
 
+        /// W-381: as MPV does (IOS-POC-17H-4). The window's "back to the app" is already stopping
+        /// the session, so `appDidBecomeActive()` must not toggle PiP off a second time mid-restore.
+        func playerViewControllerWillStopPictureInPicture(_ controller: AVPlayerViewController) {
+            PlaybackSession.log.notice("[pip] native will stop")
+            foregroundRestore.pictureInPictureWillStop()
+        }
+
         func playerViewControllerDidStopPictureInPicture(_ controller: AVPlayerViewController) {
             PlaybackSession.log.notice("[pip] native did stop")
             foregroundRestore.pictureInPictureDidStop()
@@ -10701,12 +10708,13 @@ private struct PlayerSurface: UIViewControllerRepresentable {
         }
 
         /// AVKit calls this while an already-stopping PiP asks where to restore its UI. The player
-        /// screen remains presented underneath, so no controller needs rebuilding. Returning to
-        /// the app is a separate lifecycle path handled by `appDidBecomeActive()` above.
+        /// screen remains presented underneath, so no controller needs rebuilding. W-381: it also
+        /// marks the stop, since its order against `didBecomeActive` is not fixed (IOS-POC-36).
         func playerViewController(
             _ controller: AVPlayerViewController,
             restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void
         ) {
+            foregroundRestore.pictureInPictureWillStop()
             completion(true)
         }
     }

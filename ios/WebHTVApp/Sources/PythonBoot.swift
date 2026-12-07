@@ -21,7 +21,7 @@ enum PythonBoot {
     /// (IOS-POC-20) builds several Python spiders at the same moment — four of the first six sites in
     /// this configuration — so in a Release build several threads entered `Py_Initialize` at once
     /// and the app went down as soon as a search was sent.
-    nonisolated(unsafe) private static let lock = NSLock()
+    private static let lock = NSLock()
 
     enum Status: Equatable {
         case running(version: String)

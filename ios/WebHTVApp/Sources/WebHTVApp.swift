@@ -2017,9 +2017,9 @@ private struct AggregateSearchView: View {
     /// W-315 A4: the keywords the viewer searched lately, shown while the field is empty.
     @State private var history = SearchHistory().entries
 
-    private static let resultsSpace = "webhtv.search.results"
+    nonisolated private static let resultsSpace = "webhtv.search.results"
     private static let resultsTop = "webhtv.search.top"
-    private static let chipsSpace = "webhtv.search.chips"
+    nonisolated private static let chipsSpace = "webhtv.search.chips"
     private let columns = [GridItem(.adaptive(minimum: 104, maximum: 180), spacing: 12)]
 
     private struct SiteHits {
@@ -11473,7 +11473,8 @@ private let cjkFallbackScript = #"""
 #endif
 
 /// Built once per bridge because `UIDevice` cannot cross into `WebHTVCore`, which also builds for macOS.
-private func deviceInfo() -> [String: String] {
+/// `UIDevice` is main-actor state; the one caller, the bridge's `makeCoordinator`, already runs there.
+@MainActor private func deviceInfo() -> [String: String] {
     let bundle = Bundle.main.infoDictionary ?? [:]
     return [
         "model": UIDevice.current.model,
@@ -11612,7 +11613,8 @@ private struct WebHomeWebView: UIViewRepresentable {
             let method = call.method
             Task {
                 let script = await Self.respond(bridge: bridge, id: id, method: method, payloadJSON: payloadJSON)
-                webView?.evaluateJavaScript(script, completionHandler: nil)
+                // The content-world form answers `Any?`: the plain async form fails on a script that returns nothing.
+                _ = try? await webView?.evaluateJavaScript(script, in: nil, contentWorld: .page)
             }
         }
 

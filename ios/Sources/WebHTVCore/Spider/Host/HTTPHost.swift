@@ -55,36 +55,67 @@ enum HTTPHost {
         let binaryResponse = (options["responseType"] as? String)?.lowercased() == "base64"
 
         let semaphore = DispatchSemaphore(value: 0)
-        var result: [String: Any] = ["status": 0, "body": "", "headers": [String: String](), "cookies": "", "url": url]
-        var failure: SiteFailure?
+        let outcome = Outcome(["status": 0, "body": "", "headers": [String: String](), "cookies": "", "url": url])
         let delegate = followRedirects ? nil : NoRedirect()
         let client = delegate.map { URLSession(configuration: session.configuration, delegate: $0, delegateQueue: nil) } ?? session
         let task = client.dataTask(with: request) { data, response, error in
             defer { semaphore.signal() }
-            if let error { result["error"] = error.localizedDescription; failure = SiteFailure(error: error); return }
+            if let error {
+                outcome.finish(["error": error.localizedDescription], failure: SiteFailure(error: error))
+                return
+            }
             let http = response as? HTTPURLResponse
             var headers = [String: String]()
             for (key, value) in http?.allHeaderFields ?? [:] {
                 headers[String(describing: key).lowercased()] = String(describing: value)
             }
             if let setCookie = headers["set-cookie"] { cookies.store(setCookie, for: target) }
-            result["status"] = http?.statusCode ?? 0
-            result["headers"] = headers
-            result["cookies"] = cookies.header(for: target)
-            result["url"] = (http?.url ?? target).absoluteString
             let body = String(decoding: data ?? Data(), as: UTF8.self)
-            result["body"] = binaryResponse ? "" : body
-            if binaryResponse { result["bodyBase64"] = (data ?? Data()).base64EncodedString() }
-            failure = SiteFailure(status: http?.statusCode ?? 0, headers: headers, body: binaryResponse ? "" : body)
+            var fields: [String: Any] = [
+                "status": http?.statusCode ?? 0,
+                "headers": headers,
+                "cookies": cookies.header(for: target),
+                "url": (http?.url ?? target).absoluteString,
+                "body": binaryResponse ? "" : body,
+            ]
+            if binaryResponse { fields["bodyBase64"] = (data ?? Data()).base64EncodedString() }
+            outcome.finish(fields, failure: SiteFailure(status: http?.statusCode ?? 0, headers: headers,
+                                                         body: binaryResponse ? "" : body))
         }
         task.resume()
         let timedOut = semaphore.wait(timeout: .now() + request.timeoutInterval + 5) == .timedOut
-        if timedOut {
-            task.cancel()
-            result["error"] = "timeout"
-        }
+        if timedOut { task.cancel() }
+        let (result, failure) = outcome.take(timedOut: timedOut)
         trail.record(timedOut ? .timedOut : failure, host: target.host ?? url)
         return result
+    }
+
+    /// W-384: what the completion handler hands back to the blocked caller. A timed-out call returns
+    /// without it, and the handler may still run afterwards on the session's queue: once taken, the
+    /// outcome no longer changes, so the dictionary returned is never written to as it is read.
+    private final class Outcome: @unchecked Sendable {
+        private let lock = NSLock()
+        private var result: [String: Any]
+        private var failure: SiteFailure?
+        private var taken = false
+
+        init(_ initial: [String: Any]) { result = initial }
+
+        func finish(_ fields: [String: Any], failure: SiteFailure?) {
+            lock.withLock {
+                guard !taken else { return }
+                result.merge(fields) { _, new in new }
+                self.failure = failure
+            }
+        }
+
+        func take(timedOut: Bool) -> ([String: Any], SiteFailure?) {
+            lock.withLock {
+                taken = true
+                if timedOut { result["error"] = "timeout" }
+                return (result, failure)
+            }
+        }
     }
 
     /// Lets a spider read a redirect instead of following it, which is how several sniff a media URL.

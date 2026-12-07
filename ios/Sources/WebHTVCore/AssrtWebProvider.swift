@@ -272,7 +272,7 @@ public struct AssrtWebProvider: SubtitleProvider {
 
     static let fieldNames = ["格式", "语言", "来源", "日期", "查阅次数", "下载次数"]
 
-    nonisolated(unsafe) static let labelFieldsRegex: NSRegularExpression? = {
+    static let labelFieldsRegex: NSRegularExpression? = {
         let names = fieldNames.joined(separator: "|")
         return try? NSRegularExpression(pattern: "(\(names))\\s*[：:]\\s*(.+?)(?=\\s*(?:\(names))\\s*[：:]|$)")
     }()
@@ -391,10 +391,10 @@ public struct AssrtWebProvider: SubtitleProvider {
 
     /// `onthefly("710863","2","[Fan&Sub] S01E02.chs.srt")`, from one decoded handler. The name is
     /// greedy to the last quote, so quotes inside it survive; `\\ \" \' \/` are undone.
-    nonisolated(unsafe) static let ontheflyRegex = try? NSRegularExpression(
+    static let ontheflyRegex = try? NSRegularExpression(
         pattern: #"onthefly\(\s*(["'])(\d+)\1\s*,\s*(["'])(\d+)\3\s*,\s*(["'])(.*)\5\s*\)"#,
         options: [.dotMatchesLineSeparators])
-    nonisolated(unsafe) static let locationRegex = try? NSRegularExpression(pattern: #"location\.href\s*=\s*['"]([^'"]+)['"]"#)
+    static let locationRegex = try? NSRegularExpression(pattern: #"location\.href\s*=\s*['"]([^'"]+)['"]"#)
 
     static func ontheflyEntry(_ handler: String) -> (id: String, part: Int, name: String)? {
         guard handler.contains("onthefly"), let regex = ontheflyRegex,

@@ -40,7 +40,7 @@ public struct WebHTVConfig: Decodable, Sendable {
             site.parsing = parsing
             return site
         }
-        ads = (try? values.decodeIfPresent([String].self, forKey: .ads)) as? [String] ?? []
+        ads = (try? values.decodeIfPresent([String].self, forKey: .ads)) ?? []
         rules = ((try? values.decodeIfPresent([SnifferRule].self, forKey: .rules)) ?? nil) ?? []
         // Android's `.distinct()` keeps the first live of a name (`Live.equals` is the name).
         var names = Set<String>()

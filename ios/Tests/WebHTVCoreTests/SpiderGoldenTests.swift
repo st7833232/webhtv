@@ -333,7 +333,9 @@ private func playURL(_ value: Any?) -> [String] {
     }
     #expect(Set(qns).count == qns.count, "two lines shared a qn, so one of them is unreachable")
     #expect(qns == qns.sorted(by: >), "lines must be ordered best first: \(qns)")
-    #expect(try #require(qns.first) == qns.max())
+    // A non-optional target, or #require wraps the optional and never fails on an empty list.
+    let firstQn: Int = try #require(qns.first)
+    #expect(firstQn == qns.max())
 
     // The first line is the one the player will open by default, so it is the one that must play.
     let best = try #require(lines.first)

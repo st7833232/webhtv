@@ -7,7 +7,7 @@ import Testing
 // schedule type 1 page 1, room 1007) and hand-made edge replies (W-59 design D5, Manager #1412 per-room cards).
 
 /// Answers kafeizhibo.cc by path (query ignored) and remembers every request.
-final class KafeiSite: URLProtocol, @unchecked Sendable {
+final class KafeiSite: URLProtocol {
     struct Seen { let url: URL; let headers: [String: String] }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: (status: Int, body: Data)] = [:]

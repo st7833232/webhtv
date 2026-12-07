@@ -9,7 +9,7 @@ import Testing
 // serves to an okhttp User-Agent.
 
 /// Answers app.365ting.com by path (and `page` for chapters) and the config host 101.43.48.231; remembers every request.
-final class ShijieSite: URLProtocol, @unchecked Sendable {
+final class ShijieSite: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: (status: Int, body: Data)] = [:]
     nonisolated(unsafe) private static var seen: [(url: URL, headers: [String: String])] = []

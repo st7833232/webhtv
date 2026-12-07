@@ -9,7 +9,7 @@ import Testing
 /// Answers from `pages` by exact URL (404 otherwise) and remembers every URL it was asked for.
 /// A test that only checks the address asked for calls `categoryContent` with `try?`: an unserved
 /// page's 404 behind an empty listing is a `SiteUnreachable` since IOS-POC-41A.
-final class RuleSite: URLProtocol, @unchecked Sendable {
+final class RuleSite: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var pages: [String: String] = [:]
     nonisolated(unsafe) private static var asked: [String] = []

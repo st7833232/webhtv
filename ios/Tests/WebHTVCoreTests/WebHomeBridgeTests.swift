@@ -318,7 +318,7 @@ private func scratchDefaults(_ name: String) throws -> UserDefaults {
     let subject = WebHomeBridge(actions: actions, defaults: defaults)
 
     // The shape the devkit showcase page's own vod-inline button sends.
-    let reply = try await decode(try await subject.handle(method: "player.playVodInline", payload: [
+    let reply = try decode(try await subject.handle(method: "player.playVodInline", payload: [
         "vod_id": "webhome-sdk-showcase",
         "vod_name": "WebHome SDK Showcase",
         "vod_pic": "https://example.com/poster.jpg",
@@ -384,7 +384,7 @@ private func scratchDefaults(_ name: String) throws -> UserDefaults {
     let subject = WebHomeBridge(actions: actions, defaults: defaults)
 
     // Android answers this through its local server, so the page parses a net.request envelope.
-    let envelope = try await decode(try await subject.handle(method: "player.status", payload: [:]))
+    let envelope = try decode(try await subject.handle(method: "player.status", payload: [:]))
     #expect(envelope["ok"] as? Bool == true)
     #expect(envelope["status"] as? Int == 200)
     #expect(envelope["headers"] as? [String: String] == [:])
@@ -402,6 +402,6 @@ private func scratchDefaults(_ name: String) throws -> UserDefaults {
     #expect(body["artist"] as? String == "")
 
     // Nothing played yet is a bare {}, which is what Android returns with no playback service.
-    let idle = try await decode(try await bridge(defaults: defaults).handle(method: "player.status", payload: [:]))
+    let idle = try decode(try await bridge(defaults: defaults).handle(method: "player.status", payload: [:]))
     #expect((idle["body"] as? [String: Any])?.isEmpty == true)
 }

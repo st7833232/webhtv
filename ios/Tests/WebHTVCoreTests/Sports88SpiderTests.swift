@@ -7,7 +7,7 @@ import Testing
 // replies 88kanqiu.la/.tw returned on 2026-10-13 (W-102 gate) and hand-made edge replies (W-105 review-prep N1–N16).
 
 /// Answers both 88kanqiu mirrors by path (query ignored) and remembers every request.
-final class Kanqiu88Site: URLProtocol, @unchecked Sendable {
+final class Kanqiu88Site: URLProtocol {
     struct Seen { let url: URL; let headers: [String: String] }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: (status: Int, body: Data)] = [:]

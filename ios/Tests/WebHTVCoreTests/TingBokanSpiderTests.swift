@@ -7,7 +7,7 @@ import Testing
 // page 1, album 4033132's units) and hand-made edge replies, following the W-63 design (qist-tingbokan-gate-2026-10-12.md D3–D5).
 
 /// Answers api.bookan.com.cn and es.bookan.com.cn by path, and by `page` for album units; remembers every request.
-final class BookanSite: URLProtocol, @unchecked Sendable {
+final class BookanSite: URLProtocol {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: (status: Int, body: Data)] = [:]
     nonisolated(unsafe) private static var seen: [(url: URL, headers: [String: String])] = []

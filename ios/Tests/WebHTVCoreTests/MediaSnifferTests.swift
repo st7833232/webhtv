@@ -226,7 +226,8 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     }
     let sniffer = MediaSniffer()
     // A list not compiled yet by this sniffer, so its first sniff waits on the compile.
-    sniffer.adBlockList = try #require(AdBlockList.make(ads: ["w356-ads.example.com"]))
+    let ads: AdBlockList = try #require(AdBlockList.make(ads: ["w356-ads.example.com"]))
+    sniffer.adBlockList = ads
 
     // Both start before either compile is answered: the main actor runs them in this order.
     let older = Task { await sniffer.sniff(page: page(1), timeout: .seconds(6)) }
@@ -241,7 +242,8 @@ private func sniffResult(_ html: String, timeout: Duration = .seconds(6),
     // `Task.yield()` instead left a gap; a busy main actor resumed the test after the compile had
     // answered, the play went first, and the queued sniff rightly waited its turn.
     let checking = MediaSniffer()
-    checking.adBlockList = try #require(AdBlockList.make(ads: ["w356-queued-ads.example.com"]))
+    let queuedAds: AdBlockList = try #require(AdBlockList.make(ads: ["w356-queued-ads.example.com"]))
+    checking.adBlockList = queuedAds
     let playing = Task { await checking.sniff(page: page(4), timeout: .seconds(6)) }
     let queued = Task {
         checking.adBlockList = nil

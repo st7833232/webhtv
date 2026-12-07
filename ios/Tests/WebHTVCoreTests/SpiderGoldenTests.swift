@@ -138,7 +138,6 @@ private func playURL(_ value: Any?) -> [String] {
                                "this test publishes the bundled script through the pack path")
 
     let manifestURL = URL(string: "https://example.invalid/spiders/manifest.json")!
-    let scriptURL = "https://example.invalid/spiders/\(className).js"
     let digest = DrpyEngine.digest(Data(bundled.utf8))
     let manifest = """
     {"schema": \(SpiderPack.schema), "version": "golden", "scripts": [

@@ -8,7 +8,7 @@ import Testing
 // from those pages through a separate regex parser (task document §3), not from host.js.
 
 /// Answers vip.wwgz.cn by path (plus the query for /index.php) and remembers every request.
-final class WwysSite: URLProtocol, @unchecked Sendable {
+final class WwysSite: URLProtocol {
     struct Seen { let url: URL; let headers: [String: String] }
     private static let lock = NSLock()
     nonisolated(unsafe) private static var replies: [String: Data] = [:]

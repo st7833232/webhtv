@@ -95,7 +95,7 @@ private func record(_ vodId: String, siteKey: String = "s", siteID: String = "s\
 }
 
 @Test func aCorruptFileCostsTheHistoryAndNothingElse() async throws {
-    let (store, directory) = try scratchStore("corrupt")
+    let (_, directory) = try scratchStore("corrupt")
     try Data("not json at all".utf8).write(to: directory.appendingPathComponent("history.json"))
 
     let fresh = WatchHistoryStore(directory: directory)

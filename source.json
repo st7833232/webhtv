@@ -12,6 +12,14 @@
       "iconURL": "https://raw.githubusercontent.com/st7833232/webhtv/ios-poc/ios/WebHTVApp/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png",
       "versions": [
         {
+          "version": "0.1.141",
+          "date": "2026-12-07",
+          "localizedDescription": "穩定性：\n- 修正爬蟲網路請求逾時後，晚到的回應可能同時改寫結果的問題。\n- 清除編譯警告，讀取裝置資訊等操作固定在主執行緒執行。\n",
+          "downloadURL": "https://github.com/st7833232/webhtv/releases/download/ios-v0.1.141-b142/WebHTV-0.1.141-142.ipa",
+          "size": 36974828,
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "0.1.140",
           "date": "2026-12-07",
           "localizedDescription": "播放（MPV）：\n- 回到前景時加大音訊緩衝，減少聲音短暫中斷（試驗，回前景後數秒內音畫可能稍有落差）。\n- 退到背景再回到前景時，先顯示最後一格畫面，減少短暫黑畫面。\n\n子母畫面：\n- AVPlayer 從子母畫面回到 App 時的切換更順。\n",

@@ -583,6 +583,12 @@ final class MPVPlayerCore: @unchecked Sendable {
         mpv_set_option_string(handle, "vo", "gpu-next")
         mpv_set_option_string(handle, "gpu-api", "vulkan")
         mpv_set_option_string(handle, "gpu-context", "moltenvk")
+        // W-378: coming back from the background re-takes the video track (see `MPVEngine.init`), and
+        // rebuilding the video chain and the gpu-next output holds the core for 0.2-0.5 s. mpv's default
+        // 0.2 s of queued audio ran dry over it: an audible break on 6 of 10 returns in the Simulator, none
+        // with 0.6 s. The cost, also measured there: after a return the picture trails the sound by up to
+        // ~0.5 s for 2-3 s while it catches up (0.2 s for ~1 s before). Start, resume and seek were not slower.
+        mpv_set_option_string(handle, "audio-buffer", "0.6")
         // The simulator has no VideoToolbox, and `auto-safe` does not fall back there (9C); on a
         // device it picks VideoToolbox. ponytail: the device cell of this is still unmeasured;
         // read `hwdec-current` on a device (MPV parity P1; logged per file as

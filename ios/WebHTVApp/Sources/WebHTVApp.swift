@@ -2684,6 +2684,7 @@ private struct SubtitleCredentialRow: View {
 }
 
 private struct PythonVersionsView: View {
+    @ObservedObject private var displayModel = TaiwanDisplay.shared
     let sites: [Site]
     let source: ConfigSource
     let onUpdated: () -> Void

@@ -20,6 +20,8 @@
 | 輪次 | 回前景後的 `Audio device underrun detected`（距 `vid=auto`） |
 |---|---|
 | mpv-home（5 次） | 4 次：439、475、343、398 ms；另有一次發生在進背景（`vid=no`）時 |
+
+延遲的起算點是 probe 記下 `setVideoTrackEnabled(true)`（`vid=auto`）的時間，終點是 mpv 的 `cplayer` log 出現 `Audio device underrun detected` 的時間。兩者都是 App 端時間戳，所以包含 log 傳遞的延遲。
 | mpv-pts（5 次） | 4 次：412、324、306、225 ms |
 
 過程如下：
@@ -39,7 +41,7 @@
 | 作法 | underrun | 畫面 |
 |---|---|---|
 | 不切換 `vid`（`W380_KEEP_VID`，只用於實驗） | 0／5 | 回前景後影像正常延續（`keep-tile.png`） |
-| 照常切換 `vid`，但 `audio-buffer=1.0`（mpv 預設 0.2 秒） | 0／10（10 次 `Track switched` 照常發生） | — |
+| 照常切換 `vid`，但 `audio-buffer=1.0`（mpv 預設 0.2 秒） | 0／5（5 次回前景，`Track switched` 共 10 次：進背景與回前景各一次） | — |
 
 ## MPV：畫面閃爍
 
@@ -74,3 +76,43 @@
 - 已完成：Simulator 量測、根因、對照實驗。
 - 沒做：程式修正（等和 W-379 對好）、實機量測。
 - probe 已全部還原，本提交只有這份文件。
+
+## W-378：audio-buffer 選值與回歸（Manager #10731、#10776）
+
+Manager #10731 裁定先試 0.6（量到的最長斷音是 475 ms），要 10 次回前景 0 斷音，並對照起播、暫停後恢復、seek 後出聲時間與音畫同步。
+
+**方法：** Simulator，同一個 App session 由量測版自己執行：
+- 起播 1 次。
+- 暫停 2 秒 → 恢復，共 5 次。
+- seek +10，共 5 次。
+- 回主畫面 4 秒 → 回 App，共 10 次。
+
+mpv 的 `audio-pts`、`time-pos`、`pause`、`avsync` 每 40 ms 取樣一次。「出聲」定義為動作之後第一次看到 `audio-pts` 往前走。量測用的 probe 在 `artifacts/w380/probe-w378.diff`，沒有提交。解析工具是 `artifacts/w375/kit/audio_parse.py`。
+
+| 設定 | 回前景斷音 | 起播→出聲 | 恢復→出聲（中位數，5 次） | seek→出聲（中位數，5 次） |
+|---|---|---:|---:|---:|
+| 預設 0.2（ab-default） | 6／10 | 489 ms | 53 ms | 101 ms |
+| 0.6（ab-06） | **0／10** | 349 ms | 52 ms | 77 ms |
+
+**音畫同步（`avsync` 超過 45 ms 的區段）：**
+- 平常播放時，兩種設定都在 0 附近。
+- 回前景後兩者都會偏移：
+
+| 設定 | 偏移持續時間 | 最大偏移 |
+|---|---|---|
+| 預設 0.2 | 0.5～1.4 秒 | 約 0.2 秒 |
+| 0.6 | 2.1～2.9 秒（10／10 次） | 0.44～0.59 秒 |
+
+  原因：VO 重建那 0.2～0.5 秒裡，緩衝大時聲音繼續播、影像卡住，之後靠丟格追上。Simulator 用軟體解碼（`hwdec=no`），實機用 VideoToolbox 追得應該比較快，但還沒量。
+
+**裁定（Manager #10776）：**
+- 0.6 要不要上，交給使用者用實機決定：可以發一版試嘴型，或先不改。
+- 實機沒有證據前，不做「背景保留影片軌」。
+- 這個提交先不推。原本 1.0 的 86c8204b 已撤掉，換成這一版。
+- Reviewer #10772 的意見：先在實機量預設 0.2 的基準，因為 Simulator 可能放大了 VO 重建時間。
+
+**驗證：**
+- 0.6 的 A／B 數據如上（`artifacts/w380/ab-default.log`、`ab-06.log`）。
+- `swift test` 和 Simulator 編譯見提交訊息。
+
+**回復方式：** revert 本提交。

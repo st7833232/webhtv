@@ -57,7 +57,7 @@ public final class JavaScriptSpiderRuntime: SpiderRuntime, @unchecked Sendable {
     /// the continuation. Serialising inside the queue is also what the ABI wanted anyway — every
     /// `Spider.java` method is text in, text out — so the conversion moved here rather than a
     /// wrapper being invented to carry the value out.
-    private func text(_ method: String, _ arguments: [Any]) async throws -> String {
+    private func text(_ method: String, _ arguments: [any Sendable]) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async { [self] in
                 trail.reset()

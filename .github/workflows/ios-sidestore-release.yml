@@ -23,7 +23,7 @@ on:
     branches:
       - ios-poc
     paths:
-      - "ios/release-requests/0.1.118-119.txt"
+      - "ios/release-requests/0.1.142-143.txt"
 
 permissions:
   contents: write

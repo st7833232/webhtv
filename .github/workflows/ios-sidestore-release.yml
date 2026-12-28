@@ -35,7 +35,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-26
+    # The 0.1.142 release request uses the standard Intel pool during the hosted arm64 shortage.
+    # Dispatches and tags retain the usual arm64 runner. The target is still generic iOS.
+    runs-on: ${{ github.event_name == 'push' && github.ref == 'refs/heads/ios-poc' && 'macos-26-intel' || 'macos-26' }}
     timeout-minutes: 90
 
     steps:

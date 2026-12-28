@@ -19,6 +19,21 @@ private func declaration(_ header: String, in source: String) throws -> String {
     return String(source[start.lowerBound..<end.upperBound])
 }
 
+@Test func libraryRepairsOnlyFailedPostersAndValidatesTheReplacementBeforeSaving() throws {
+    let source = try appSource()
+    let image = try declaration("private struct RemoteImage<Content: View>: View {", in: source)
+    let original = try #require(image.range(of: "if await loadPoster(picture) { return }"))
+    let lookup = try #require(image.range(of: "repair.replacement(for: picture)"))
+    let verify = try #require(image.range(of: "await loadPoster(fresh)"))
+    let save = try #require(image.range(of: "await repair.save(fresh)"))
+    #expect(original.upperBound < lookup.lowerBound && lookup.upperBound < verify.lowerBound)
+    #expect(verify.upperBound < save.lowerBound)
+    #expect(source.contains("RemoteImage(record.vodPic, repair: repair)"))
+    #expect(source.contains("RemoteImage(follow.vodPic, repair: repair)"))
+    #expect(source.contains("CinematicPosterArt(picture: favorite.picture, repair: repair)"))
+    #expect(source.contains("vodName: summary.name, vodPic: posterPicture"))
+}
+
 /// A9 and HIG's "avoid overflow tabs": five tabs, 片庫 where 記錄 was, no sixth for favourites.
 @Test func theTabBarIsFiveTabsWithTheLibraryInTheMiddle() throws {
     let regex = try NSRegularExpression(pattern: #"\.tabItem \{ Label\("([^"]+)""#)

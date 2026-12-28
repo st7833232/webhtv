@@ -39,6 +39,45 @@ private func record(_ vodId: String, siteKey: String = "s", siteID: String = "s\
     #expect(await store.record(forKey: saved.key)?.quality == "720P")
 }
 
+@Test func posterRepairPreservesNewerProgressAndNeverRevivesDeletedHistory() async throws {
+    let (store, directory) = try scratchStore("poster-repair")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var original = record("1", quality: "1080P")
+    original.sourceID = "movie"
+    original.opening = 15000
+    await store.save(original)
+    var playing = original
+    playing.position += 30000
+    await store.save(playing)
+    await store.save(record("2"), now: Date().addingTimeInterval(1))
+    var expected = await store.records()
+    let fresh = "https://new.example/1.jpg"
+    #expect(await store.repairPoster(for: original, with: "  ") == false)
+    #expect(await store.repairPoster(for: original, with: fresh))
+    expected[1].vodPic = fresh
+    #expect(await WatchHistoryStore(directory: directory).records() == expected)
+    #expect(await store.repairPoster(for: original, with: "https://stale.example/1.jpg") == false)
+    await store.remove(key: original.key, for: "movie")
+    #expect(await store.repairPoster(for: expected[1], with: original.vodPic) == false)
+    #expect(await store.record(forKey: original.key) == nil)
+}
+
+@Test func emptyPosterRepairDoesNotCrossSourcesOrSites() async throws {
+    let (store, directory) = try scratchStore("missing-poster")
+    defer { try? FileManager.default.removeItem(at: directory) }
+    var item = record("1", siteID: "kkys")
+    item.vodPic = ""
+    item.sourceID = "a"
+    await store.save(item)
+    var other = item
+    other.sourceID = "b"
+    let fresh = "https://new.example/1.jpg"
+    #expect(await store.repairPoster(for: other, with: fresh) == false)
+    #expect(await store.repairPoster(for: item.reidentified(to: "another"), with: fresh) == false)
+    #expect(await store.repairPoster(for: item, with: fresh))
+    #expect(await store.record(forKey: item.key)?.vodPic == fresh)
+}
+
 @Test func savingTheSameTitleTwiceUpdatesItRatherThanAppending() async throws {
     let (store, _) = try scratchStore("upsert")
     await store.save(record("1", flag: "線路①", episode: "01", position: 30_000))

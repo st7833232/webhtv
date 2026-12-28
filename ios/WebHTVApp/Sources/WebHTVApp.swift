@@ -1109,57 +1109,113 @@ private struct CinematicSearchField: View {
     }
 }
 
+/// Only a visible library row with a missing or broken KKYS poster needs a detail lookup.
+/// The spider knows the current image host. Never guess it from the previous URL.
+@MainActor private struct LibraryPosterRepair {
+    let site: Site
+    let source: ConfigSource
+    let vodID: String
+    let save: @MainActor (String) async -> Void
+
+    init?(site: Site?, source: ConfigSource, vodID: String, save: @escaping @MainActor (String) async -> Void) {
+        guard let site, Self.supports(site),
+              !vodID.isEmpty else { return nil }
+        self.site = site
+        self.source = source
+        self.vodID = vodID
+        self.save = save
+    }
+
+    static func supports(_ site: Site) -> Bool {
+        site.isPythonSpider && (site.key == "kkys20" || site.api.lowercased().hasSuffix("/kkys.py"))
+    }
+
+    func replacement(for old: String) async -> String? {
+        do {
+            try await Task.sleep(for: .milliseconds(250)) // skip rows scrolled past
+            let client = try await SourceClient.make(site: site, resolver: CSPSourceResolver(source: source))
+            try Task.checkCancellation()
+            let detail = try await client.detail(id: vodID)
+            let fresh = (detail?.picture ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !Task.isCancelled, !fresh.isEmpty, fresh != old else { return nil }
+            return fresh
+        } catch { return nil }
+    }
+}
+
 /// QIST-POSTER (W-39): `AsyncImage` for a poster address that may carry TVBox image headers
 /// (`@Headers=`, `@Referer=`, `@User-Agent=`). A plain address is still an `AsyncImage`; one with headers
 /// is fetched with only Referer and User-Agent and no cookies (`ImageRequest`), through the same cache.
 private struct RemoteImage<Content: View>: View {
     let picture: String
+    let repair: LibraryPosterRepair?
     let content: (AsyncImagePhase) -> Content
     // The result with the address it belongs to: a reused view never draws the previous address's image.
     @State private var loaded: (picture: String, phase: AsyncImagePhase) = ("", .empty)
 
-    init(_ picture: String, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
+    init(_ picture: String, repair: LibraryPosterRepair? = nil, @ViewBuilder content: @escaping (AsyncImagePhase) -> Content) {
         self.picture = picture
+        self.repair = repair
         self.content = content
     }
 
     var body: some View {
-        if let request = ImageRequest.parse(picture) {
+        if let repair {
             content(loaded.picture == picture ? loaded.phase : .empty)
-                .task(id: picture) { await load(request.url, request.headers) }
+                .task(id: [repair.source.identity, repair.site.id, repair.vodID, picture]) {
+                    if await loadPoster(picture) { return }
+                    guard !Task.isCancelled, let fresh = await repair.replacement(for: picture),
+                          await loadPoster(fresh), !Task.isCancelled else { return }
+                    await repair.save(fresh)
+                }
+        } else if let request = ImageRequest.parse(picture) {
+            content(loaded.picture == picture ? loaded.phase : .empty)
+                .task(id: picture) { _ = await load(request.url, request.headers) }
         } else {
             AsyncImage(url: URL(string: picture), content: content)
         }
     }
 
-    private func load(_ url: URL, _ headers: [String: String]) async {
+    private func loadPoster(_ address: String) async -> Bool {
+        let parsed = ImageRequest.parse(address)
+        guard let url = parsed?.url ?? URL(string: address), let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http", url.host != nil else { return false }
+        return await load(url, parsed?.headers ?? [:])
+    }
+
+    @discardableResult
+    private func load(_ url: URL, _ headers: [String: String]) async -> Bool {
         var request = URLRequest(url: url)
+        if repair != nil { request.timeoutInterval = 8 }
         request.httpShouldHandleCookies = false
         headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             // POSTER-04: a task cancelled because `picture` changed never overwrites the new one's result.
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if (200..<300).contains(status), let image = UIImage(data: data) {
                 loaded = (picture, .success(Image(uiImage: image)))
+                return true
             } else {
                 loaded = (picture, .failure(URLError(.badServerResponse)))
             }
         } catch {
-            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return false }
             loaded = (picture, .failure(error))
         }
+        return false
     }
 }
 
 /// Ratio belongs to the container, not the downloaded image's intrinsic size.
 private struct CinematicPosterArt: View {
     let picture: String
+    var repair: LibraryPosterRepair? = nil
     var body: some View {
         Color.clear.aspectRatio(2 / 3, contentMode: .fit)
             .overlay {
-                RemoteImage(picture) { phase in
+                RemoteImage(picture, repair: repair) { phase in
                     if case .success(let image) = phase { image.resizable().scaledToFill() }
                     else { appSurface.overlay { Image(systemName: "film").foregroundStyle(.secondary) } }
                 }
@@ -3997,7 +4053,11 @@ private struct VodView: View {
         .sheet(item: $downloadDraft) { OfflineDownloadSheet(draft: $0) }
     }
 
-    private var posterPicture: String { summary.picture.isEmpty ? (detail?.picture ?? "") : summary.picture }
+    private var posterPicture: String {
+        if !LibraryPosterRepair.supports(site), !summary.picture.isEmpty { return summary.picture }
+        let fresh = (detail?.picture ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return fresh.isEmpty ? summary.picture : fresh
+    }
 
     /// W-313 方案 C: the later season following found on this site, and 找其他季 — every site's search for
     /// the series name, on the viewer's tap only (§6.1).
@@ -4439,7 +4499,7 @@ private struct VodView: View {
     private func record(for episode: Episode, flag: String) -> WatchHistory {
         WatchHistory(key: historyKey, siteKey: site.key, siteName: site.name,
                      sourceID: source.identity, vodId: summary.id,
-                     vodName: summary.name, vodPic: summary.picture,
+                     vodName: summary.name, vodPic: posterPicture,
                      vodFlag: flag, vodRemarks: episode.name, episodeUrl: episode.url)
     }
 
@@ -4909,7 +4969,7 @@ private struct HistoryView: View {
                 VodView(site: site, summary: Vod(id: follow.identity.vodID, name: follow.vodName, picture: follow.vodPic),
                         source: source)
             } label: {
-                followLabel(follow, note: follow.notFound ? "站台找不到這部作品" : follow.isFailing ? "最近檢查失敗" : nil)
+                followLabel(follow, site: site, note: follow.notFound ? "站台找不到這部作品" : follow.isFailing ? "最近檢查失敗" : nil)
             }
             .badge(newEpisodes(follow))
         } else {
@@ -4919,9 +4979,19 @@ private struct HistoryView: View {
         }
     }
 
-    private func followLabel(_ follow: Follow, note: String?) -> some View {
-        HStack(spacing: 12) {
-            RemoteImage(follow.vodPic) { phase in
+    private func followLabel(_ follow: Follow, site: Site? = nil, note: String?) -> some View {
+        let repair = LibraryPosterRepair(site: isSelectedTab ? site : nil, source: source,
+                                         vodID: follow.identity.vodID) { fresh in
+            await FollowStore.shared.update(follow.identity) { current in
+                guard current.createdAt == follow.createdAt, current.vodPic == follow.vodPic else { return nil }
+                var updated = current
+                updated.vodPic = fresh
+                return updated
+            }
+            await followCenter.reload()
+        }
+        return HStack(spacing: 12) {
+            RemoteImage(follow.vodPic, repair: repair) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFill()
                 default: appSurface.overlay { Image(systemName: "bell").foregroundStyle(.secondary) }
@@ -4961,7 +5031,7 @@ private struct HistoryView: View {
                         summary: Vod(id: record.vodId, name: record.vodName, picture: record.vodPic),
                         source: source)
             } label: {
-                label(for: record)
+                label(for: record, site: site)
             }
             .badge(newEpisodes(followCenter.follows.first {
                 $0.identity.configSourceID == source.identity && $0.identity.historyKey == record.key
@@ -4980,9 +5050,15 @@ private struct HistoryView: View {
         }
     }
 
-    private func label(for record: WatchHistory) -> some View {
-        HStack(spacing: 12) {
-            RemoteImage(record.vodPic) { phase in
+    private func label(for record: WatchHistory, site: Site? = nil) -> some View {
+        let repair = LibraryPosterRepair(site: isSelectedTab ? site : nil, source: source, vodID: record.vodId) { fresh in
+            guard await WatchHistoryStore.shared.repairPoster(for: record, with: fresh),
+                  let index = records.firstIndex(where: { $0.key == record.key && $0.sourceID == record.sourceID
+                      && $0.vodPic == record.vodPic }) else { return }
+            records[index].vodPic = fresh
+        }
+        return HStack(spacing: 12) {
+            RemoteImage(record.vodPic, repair: repair) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFill()
                 default: appSurface.overlay { Image(systemName: "film").foregroundStyle(.secondary) }
@@ -5369,8 +5445,15 @@ private struct FavoritesView: View {
     private func cell(for favorite: Favorite) -> some View {
         let availability = FavoriteAvailability(favorite.identity, configSourceID: source.identity, sites: sites,
                                                 waiting: waiting)
+        let repair = LibraryPosterRepair(site: isSelectedTab && availability.isAvailable
+            ? sites.first(where: { $0.id == favorite.identity.siteID }) : nil,
+            source: source, vodID: favorite.identity.vodID) { fresh in
+            await FavoriteStore.shared.repairPoster(for: favorite, with: fresh)
+            await favoriteLibrary.reload()
+        }
         let card = FavoriteCard(favorite: favorite, watched: watched[favorite.identity.historyKey],
-                                downloaded: downloadedEpisodes(of: favorite), unavailable: availability.reason)
+                                downloaded: downloadedEpisodes(of: favorite), unavailable: availability.reason,
+                                repair: repair)
         if case .available(let siteID) = availability, let site = sites.first(where: { $0.id == siteID }) {
             NavigationLink {
                 // The id, name and poster only, as the history list opens a title: the detail
@@ -5407,10 +5490,11 @@ private struct FavoriteCard: View {
     let downloaded: Int
     /// Why it cannot open now; `nil` opens.
     let unavailable: FavoriteAvailability.Reason?
+    let repair: LibraryPosterRepair?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            CinematicPosterArt(picture: favorite.picture)
+            CinematicPosterArt(picture: favorite.picture, repair: repair)
                 .overlay(alignment: .topLeading) {
                     if let unavailable {
                         Text(unavailable.title).font(.caption2.weight(.semibold))

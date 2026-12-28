@@ -110,6 +110,13 @@ public actor FavoriteStore {
         return store(list) ? merged : nil
     }
 
+    /// A late image request must not replace a newer detail or a newly re-added favourite.
+    public func repairPoster(for original: Favorite, with picture: String) {
+        guard let current = favorite(original.identity), current.createdAt == original.createdAt,
+              current.picture == original.picture else { return }
+        refresh(original.identity, with: FavoriteSnapshot(picture: picture))
+    }
+
     /// The undo of a removal: exactly the record that was removed, its `createdAt` included. A title
     /// favourited again in the meantime keeps that newer favourite.
     @discardableResult

@@ -356,6 +356,22 @@ public actor WatchHistoryStore {
         records(now: now).first { $0.key == key }
     }
 
+    /// An image finishing isn't a viewing. Patch only the failed URL in the current row,
+    /// without saving an old playback position, changing order or restoring a removed row.
+    @discardableResult
+    public func repairPoster(for original: WatchHistory, with picture: String) -> Bool {
+        guard !picture.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              picture != original.vodPic else { return false }
+        var list = loaded()
+        guard let index = list.firstIndex(where: { $0.key == original.key }),
+              list[index].sourceID == original.sourceID,
+              list[index].hiddenFrom == original.hiddenFrom,
+              list[index].vodPic == original.vodPic else { return false }
+        list[index].vodPic = picture
+        store(list)
+        return true
+    }
+
     public func migrateSiteIdentities(in sites: [Site], now: Date = .now) {
         var migrated = loaded()
         var changed = false
